@@ -1,3 +1,10 @@
+## [1.2.2](https://github.com/gadz82/orchid-sdd/compare/v1.2.1...v1.2.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ci:** restrict the agent-context guard to AGENTS.md ([f428424](https://github.com/gadz82/orchid-sdd/commit/f4284246205d2e21050081d27cf4d2d5ae46dc30))
+
 ## [1.2.1](https://github.com/gadz82/orchid-sdd/compare/v1.2.0...v1.2.1) (2026-12-02)
 
 
