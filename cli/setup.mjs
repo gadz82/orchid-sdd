@@ -68,7 +68,7 @@ jobs:
       - run: npm install -g orchid-sdd
       - name: Guard agent context
         run: |
-          committed="$(git grep -l '<!-- orchid-sdd:development-context -->' -- '*.md' | grep -v '^\\.orchid/agents/' || true)"
+          committed="$(git grep -l '<!-- orchid-sdd:development-context -->' -- ':(glob)**/AGENTS.md' | grep -v '^\\.orchid/agents/' || true)"
           if [ -n "$committed" ]; then
             echo "::error::Development agent context was committed. Run 'orchid-sdd agents off' before committing."
             echo "$committed"

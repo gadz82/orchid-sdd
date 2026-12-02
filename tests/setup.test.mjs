@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, TITLE, cli, git, initRepo, setup, start, tmp } from "./helpers.mjs";
@@ -45,6 +46,51 @@ test("setup creates a valid workspace and doctor passes", () => {
   assert.match(ci.out, /offline checks only/);
   const check = cli(root, "index", "--check");
   assert.equal(check.code, 0, check.all);
+});
+
+test("the agent-context guard only inspects AGENTS.md files", () => {
+  const root = tmp();
+  setup(root);
+  const workflow = fs.readFileSync(
+    path.join(root, ".github/workflows/orchid-sdd.yml"),
+    "utf8",
+  );
+  assert.ok(workflow.includes("':(glob)**/AGENTS.md'"), "the guard must target AGENTS.md files");
+  assert.ok(
+    !workflow.includes("-- '*.md'"),
+    "the guard must not scan documentation that merely quotes the marker",
+  );
+
+  const guardLine = workflow.split("\n").find((line) => line.includes("git grep -l"));
+  assert.ok(guardLine, "guard command not found in the generated workflow");
+  const guard = `${guardLine}\nprintf '%s' "$committed"`;
+
+  // A tracked reference doc that quotes the marker must not trip the guard.
+  const repo = tmp();
+  initRepo(repo, {
+    "AGENTS.md": "# AGENTS\n\nProject instructions.\n",
+    "docs/reference/agent-contexts.md":
+      "Never commit an `AGENTS.md` that starts with `<!-- orchid-sdd:development-context -->`.\n",
+  });
+  const clean = spawnSync("bash", ["-c", guard], { cwd: repo, encoding: "utf8" });
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout, "");
+
+  // A switched, committed AGENTS.md is still detected.
+  fs.writeFileSync(
+    path.join(repo, "AGENTS.md"),
+    "<!-- orchid-sdd:development-context -->\n\n# development context\n",
+  );
+  git(repo, "add", "-A");
+  git(
+    repo,
+    "-c", "user.name=Test",
+    "-c", "user.email=test@example.com",
+    "commit", "-q", "-m", "switch",
+  );
+  const switched = spawnSync("bash", ["-c", guard], { cwd: repo, encoding: "utf8" });
+  assert.equal(switched.status, 0, switched.stderr);
+  assert.match(switched.stdout, /AGENTS\.md/);
 });
 
 test("state schema includes the memory revision cursor", () => {
