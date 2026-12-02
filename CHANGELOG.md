@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/gadz82/orchid-sdd/compare/v1.2.0...v1.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update agent-contexts to 1.0.2 ([c4f9110](https://github.com/gadz82/orchid-sdd/commit/c4f91106f04cf02752f5a10f3ae3fd9598cd5c66)), closes [hi#severity](https://github.com/hi/issues/severity)
+
 # [1.2.0](https://github.com/gadz82/orchid-sdd/compare/v1.1.0...v1.2.0) (2026-11-26)
 
 
