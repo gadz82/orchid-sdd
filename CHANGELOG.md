@@ -1,3 +1,11 @@
+# [1.3.0](https://github.com/gadz82/orchid-sdd/compare/v1.2.2...v1.3.0) (2026-12-07)
+
+
+### Features
+
+* add specification definition and fast dev interventions ([9a9c349](https://github.com/gadz82/orchid-sdd/commit/9a9c349c8233d907794f968d82bf96e55757b691))
+* make phases and gates configuration-driven ([d2e3f75](https://github.com/gadz82/orchid-sdd/commit/d2e3f753d8656588c5c80b12fdc19ae4a20cede6))
+
 ## [1.2.2](https://github.com/gadz82/orchid-sdd/compare/v1.2.1...v1.2.2) (2026-12-02)
 
 
