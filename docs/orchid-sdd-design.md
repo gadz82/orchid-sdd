@@ -47,7 +47,7 @@ If you read only two sections, read **§1** and **§16**. The decision log — e
 ## Contents
 
 - **Part I — Foundations:** goals, vocabulary, architecture, configuration, commands
-- **Part II — Lifecycle:** setup and the eight phases, with their gates
+- **Part II — Lifecycle:** setup and the eight phases, with their gates, plus the specification-definition and fast-intervention entry points
 - **Part III — Memory, people, governance:** knowledge graph, personas, constitution, external sources, orchestration, traceability
 - **Part IV — Operations and review:** setup, extensibility, example, draft review, decisions, risks, roadmap, metrics, workspace, migration
 
@@ -307,6 +307,23 @@ personas:
     DBA:
       authority: blocking
 
+spec:
+  enabled: true
+  personas: [PM, DEV, QE]
+  mode: dynamic
+  allow_persona_additions: true
+  min_personas: 2
+  max_personas: 6
+  max_rounds: 12
+  context_memory_limit: 12
+  require_approval: true
+
+fast_dev:
+  enabled: true
+  default_kind: bugfix
+  max_prompts: 8
+  handover: when_relevant
+
 constitution:
   layers: [skill:default, profile, project]
   require_adr_for_deviation: true
@@ -489,6 +506,10 @@ The orchestrator is the primary agent session in the host harness — in OpenCod
   "skillVersion": "0.4.0",
   "configHash": "sha256:...",
   "activeIteration": "2026-10-22-passkeys",
+  "iterationMode": "standard",
+  "iterationKind": null,
+  "activeSpec": null,
+  "lastSpec": "2026-10-20-passkey-spec",
   "phase": "build",
   "gates": {
     "G0": "passed",
@@ -573,7 +594,11 @@ The skill exposes one explicit entry point with subcommands. Running `/orchid-sd
 | `/orchid-sdd route --phase P [--prompt P-003]` | any | Resolve expected effort, agent, and model; report match, mismatch, unknown, or unassigned | — |
 | `/orchid-sdd prompt start\|step\|complete\|fail\|waive` | 5 | Record development-prompt run, step, attempt, evidence, and terminal state | G5 per prompt |
 | `/orchid-sdd handoff prepare\|list\|show\|accept` | any | Save or accept a portable execution checkpoint | — |
-| `/orchid-sdd start "<title>"` | 1 | Validate the title, produce PRD and TRD, choose rigor; clean-tree guard across workspace repos (`--allow-dirty` to override) | G1 |
+| `/orchid-sdd start "<title>"` | 1 | Validate the title, produce PRD and TRD, choose rigor; clean-tree guard across workspace repos (`--allow-dirty` to override); optional `--spec <id>` adoption | G1 |
+| `/orchid-sdd spec start\|status\|list\|show\|context\|message\|persona\|question\|finish\|approve\|abandon` | pre-1 | Multi-persona specification workshop; freeze and approve a `spec.md` for adoption | — |
+| `/orchid-sdd fast start "<title>"` | build | Start at G4; G1–G3/G6 skipped, batch CR at the end, optional handover | G5 |
+| `/orchid-sdd fast prompt add` / `fast plan` | 5 | Define and validate fast prompt contracts; regenerate plan/matrix | G4 |
+| `/orchid-sdd fast review --evidence reviews/batch-cr.md` | 5 | One batch adversarial CR for the whole intervention | G5 |
 | `/orchid-sdd discover` | 2 | PM-led requirements capture, Gherkin, consistency scan, questionnaires | G2 |
 | `/orchid-sdd assess` | 3 | Parallel technical impact analysis, negotiation, ADRs, go/no-go | G3 |
 | `/orchid-sdd plan` | 4 | Decompose into prompts, validate the DAG, generate the matrix | G4 |
@@ -1026,6 +1051,69 @@ handover/
 **Format and language (decided v0.4).** Markdown only — `HANDOVER.md` + `tour.md`; an HTML renderer may come later but is not part of the contract. The handover is written in the user's language; anchors, IDs, commands, and file paths stay in English.
 
 **Exit:** G8 — human acknowledgement. Feedback becomes a new spec, not an edit to a closed iteration.
+
+### Phase 9 — Specification definition and fast interventions
+
+Two entry points sit beside the standard lifecycle. They share memory, events,
+artifacts, prompt execution, agent contexts, workspace handling and audit; they
+do not renumber the phases and they do not replace the standard gates.
+
+#### Specification definition
+
+`spec` is a pre-iteration, gate-free workshop. A configured cast of personas
+discusses the problem with the user, challenges assumptions, consults memory and
+the codebase, and produces a frozen `spec.md` under `.knowledge/specs/<id>/`.
+The oracle is not one agreeable assistant: the orchestrator runs a fresh-context
+agent per persona, persists each turn with `spec message`, and records blocking
+questions explicitly.
+
+Requirements:
+
+- the initial cast comes from `spec.personas`; `spec.mode: dynamic` allows runtime
+  add/remove, `fixed` locks it, and `allow_persona_additions` can permit
+  specialists without permitting removals;
+- every add/remove records a reason; context packs include the persona contract,
+  transcript, open questions, decisions, related memory, constitution and
+  development context;
+- `spec finish` validates the required sections, at least one written `R-###`,
+  one written Gherkin/Given-When-Then scenario, and zero unresolved blocking
+  questions; it hashes the file and optionally records approval;
+- `start --spec` and `fast start --spec` copy the specification into the
+  iteration, preserve the transcript and source hash, and mark the session
+  `adopted`.
+
+The CLI does not run agents. It is the durable recorder; the orchestrator owns
+the discussion and synthesis.
+
+#### Fast dev interventions
+
+`fast start` is for bug fixes, small features, technical debt, dependency
+updates, refactors and maintenance. The iteration starts directly at build:
+
+| Gate | Fast behavior |
+|---|---|
+| G1–G3 | `skipped`, with `plan/fast-track.md` recording the policy |
+| G4 | `passed` at start; the explicit intervention request is the scope approval |
+| G5 | One batch adversarial CR after every prompt is done/waived |
+| G6 | `skipped`; no Phase 6 logic review |
+| G7 | Normal closure; requires G5 |
+| G8 | Optional, controlled by `fast_dev.handover` |
+
+Prompt contracts still exist. `fast prompt add` creates a `P-###` skeleton,
+`fast plan` validates the contracts and writes an array-shaped `plan.json` and
+`matrix.json` with `mode: fast`, and the normal prompt/wave machinery executes
+them. There is no per-prompt adversarial CR; one independent reviewer sees the
+whole integration diff and records `reviews/batch-cr.md`. `fast review` records
+G5. Closure refuses without it.
+
+The fast path never rewrites a skipped gate as passed. `fast_dev.max_prompts`
+bounds the intervention; a change that exceeds it should use the standard
+lifecycle. The default handover policy is `when_relevant`: a library update does
+not need a human tour, but a change that does can still run `handover`.
+
+Full operator details:
+[specification definition](reference/spec-definition.md) and
+[fast dev interventions](reference/fast-dev.md).
 
 ---
 

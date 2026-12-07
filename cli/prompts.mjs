@@ -128,7 +128,7 @@ function readPromptContract(root, config, state, id) {
   }
 }
 
-function validatePrompts(root, config, state) {
+export function validatePrompts(root, config, state) {
   const errors = [];
   const warnings = [];
   const dir = promptsDir(root, config, state);

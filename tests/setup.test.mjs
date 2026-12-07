@@ -231,6 +231,9 @@ test("the skill package ships personas, profiles, and constitution defaults", ()
     ".skill/personas/QE.md",
     ".skill/templates/profiles/backend.json",
     ".skill/templates/profiles/monorepo.json",
+    ".skill/templates/artifacts/specification.md",
+    ".skill/templates/artifacts/fast-change.md",
+    ".skill/templates/artifacts/batch-cr.md",
     ".skill/steering/default-presets/architecture-boundaries.md",
     ".skill/constitution/constitution.md",
     ".skill/schemas/config.schema.json",
@@ -238,6 +241,10 @@ test("the skill package ships personas, profiles, and constitution defaults", ()
     "SKILL.md",
     "commands/orchid-sdd.md",
     "cli/agents.mjs",
+    "cli/spec.mjs",
+    "cli/fast.mjs",
+    "docs/reference/spec-definition.md",
+    "docs/reference/fast-dev.md",
     "docs/reference/agent-contexts.md",
   ]) {
     assert.ok(fs.existsSync(path.join(ROOT, file)), `missing ${file}`);

@@ -52,6 +52,32 @@
     "knowledge": { "type": "object" },
     "docblocks": { "type": "object" },
     "personas": { "type": "object" },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "personas": { "type": "array", "items": { "type": "string" } },
+        "mode": { "enum": ["dynamic", "fixed"] },
+        "allow_persona_additions": { "type": "boolean" },
+        "min_personas": { "type": "integer", "minimum": 1 },
+        "max_personas": { "type": "integer", "minimum": 1 },
+        "max_rounds": { "type": "integer", "minimum": 1 },
+        "context_memory_limit": { "type": "integer", "minimum": 0 },
+        "require_approval": { "type": "boolean" }
+      }
+    },
+    "fast_dev": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "default_kind": { "enum": ["bugfix", "feature", "tech-debt", "dependency", "refactor", "maintenance", "other"] },
+        "max_prompts": { "type": "integer", "minimum": 1 },
+        "handover": { "enum": ["when_relevant", "always", "never"] },
+        "require_clean_tree": { "type": "boolean" }
+      }
+    },
     "constitution": { "type": "object" },
     "agents": {
       "type": "object",

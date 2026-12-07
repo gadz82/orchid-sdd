@@ -65,6 +65,7 @@ export function runDoctor(root, skillRoot, options = {}) {
 
   for (const [label, dir] of [
     ["knowledge", p.knowledge],
+    ["specs", path.join(p.knowledge, "specs")],
     ["docblocks", p.docblocks],
     ["constitution", p.constitution],
     ["customizations", p.customizations],

@@ -77,6 +77,10 @@ export function newState(cfg, configHash) {
     lastIteration: null,
     iterationTitle: null,
     iterationRigor: null,
+    iterationMode: null,
+    iterationKind: null,
+    activeSpec: null,
+    lastSpec: null,
     phase: "setup",
     gates: Object.fromEntries(GATES.map((gate) => [gate, "pending"])),
     locks: {},
@@ -110,6 +114,10 @@ export function readState(root) {
   const file = path.join(root, ".orchid", "state.json");
   if (!exists(file)) throw new OrchidError("no .orchid/state.json; run `orchid-sdd setup` first");
   const state = readJson(file);
+  state.iterationMode = state.iterationMode || null;
+  state.iterationKind = state.iterationKind || null;
+  state.activeSpec = state.activeSpec || null;
+  state.lastSpec = state.lastSpec || null;
   state.prompts = state.prompts || {};
   state.runs = state.runs || {};
   state.activePrompts = state.activePrompts || {};
@@ -644,6 +652,8 @@ export function project(root, cfg, state, options = {}) {
       iterations.set(payload.id, { ...(iterations.get(payload.id) || { id: payload.id }), ...payload });
     } else if (event.type === "gate.passed" && payload.gate) {
       gates[payload.gate] = "passed";
+    } else if (event.type === "gate.skipped" && payload.gate) {
+      gates[payload.gate] = "skipped";
     } else if (event.type === "gate.failed" && payload.gate) {
       gates[payload.gate] = "failed";
     }
@@ -724,6 +734,8 @@ export function project(root, cfg, state, options = {}) {
           status: "active",
           specVersion: meta.specVersion || "1.0.0",
           rigor: meta.rigor || state.iterationRigor || "M",
+          mode: meta.mode || state.iterationMode || "standard",
+          ...(meta.kind || state.iterationKind ? { kind: meta.kind || state.iterationKind } : {}),
         }
       : null,
     gates,

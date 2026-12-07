@@ -24,6 +24,8 @@ cli/                     CLI implementation (one helper dependency for agent con
   persona.mjs            persona list/show
   doctor.mjs             preflight
   memory.mjs             record, index, recall, lint
+  spec.mjs               pre-iteration multi-persona specification workshop
+  fast.mjs               fast interventions: start at build, plan, batch CR
   phases.mjs             start, gates, phases, close, abandon, handover, resume
   cli.mjs                dispatch
 .claude-plugin/          Claude Code plugin manifest and marketplace
@@ -81,7 +83,9 @@ installation, every profile’s personas/tests/constitution pack, the recall ind
 and its history modes, deterministic alias resolution, parallel waves, worktrees,
 reconciliation, retries, abort, leases, workspace wave isolation, project and
 development agent contexts in library/native/copy modes, crash-journal recovery,
-symlinked project files, committed-switch guards and prompt scope boundaries.
+symlinked project files, committed-switch guards, prompt scope boundaries, the
+specification workshop and adoption, and fast interventions with skipped gates,
+batch CR and optional handover.
 
 ## Recall benchmark
 

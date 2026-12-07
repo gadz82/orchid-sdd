@@ -135,15 +135,18 @@ those examples; a deviation requires an ADR.
 
 Templates are identified by their **logical path** inside `.skill/`. Override one
 by placing a file at the same path under `customizations_folder`. The shipped
-artifact set is PRD, TRD, Gherkin, questionnaire, ADR, prompt, CR, handover and
-tour; profile presets are JSON under `.skill/templates/profiles/`.
+artifact set is PRD, TRD, Gherkin, questionnaire, ADR, prompt, CR, handover,
+tour, specification, specification context, fast change statement and batch CR;
+profile presets are JSON under `.skill/templates/profiles/`.
 
 With default paths:
 
 ```text
-.skill/templates/artifacts/prd.md       →  .orchid/custom/templates/artifacts/prd.md
-.skill/templates/artifacts/prompt.md    →  .orchid/custom/templates/artifacts/prompt.md
-.skill/templates/artifacts/cr.md        →  .orchid/custom/templates/artifacts/cr.md
+.skill/templates/artifacts/prd.md             →  .orchid/custom/templates/artifacts/prd.md
+.skill/templates/artifacts/prompt.md          →  .orchid/custom/templates/artifacts/prompt.md
+.skill/templates/artifacts/cr.md              →  .orchid/custom/templates/artifacts/cr.md
+.skill/templates/artifacts/specification.md   →  .orchid/custom/templates/artifacts/specification.md
+.skill/templates/artifacts/fast-change.md     →  .orchid/custom/templates/artifacts/fast-change.md
 ```
 
 `orchid-sdd diff --content` shows what differs from the skill defaults. Skill

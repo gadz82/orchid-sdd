@@ -30,7 +30,8 @@ The CLI phase names are `intent`, `discovery`, `assessment`, `planning`, `build`
 | G8 | Handover | Human | Agent/developer after verification |
 
 A gate is **not** passed automatically. `gate pass|fail` records the decision and
-evidence:
+evidence. Fast interventions additionally use the `skipped` status for G1–G3 and
+G6; a skipped gate cannot be passed later in the same iteration.
 
 ```bash
 orchid-sdd gate pass G1 --evidence intent/prd.md
@@ -52,6 +53,20 @@ orchid-sdd plan       # fails until G3 is passed
 orchid-sdd build      # fails until G4 is passed
 orchid-sdd review     # fails until G5 is passed
 ```
+
+## Alternative entry points
+
+Two workflows sit outside the default gate sequence:
+
+| Workflow | Entry | Gate behavior |
+|---|---|---|
+| Specification definition | `spec start`, `spec finish`, `spec approve` | No gates; a pre-iteration artifact |
+| Fast dev intervention | `fast start` | Starts at build; G1–G3 and G6 skipped, G4 fast-tracked, G5 batch CR, closure normal |
+
+The specification workflow is described in
+[Specification definition](spec-definition.md). The fast path is described in
+[Fast dev interventions](fast-dev.md). Both use the same memory, prompt, event,
+agent-context, workspace and audit infrastructure as the normal lifecycle.
 
 ## G0 — Setup
 
@@ -294,5 +309,7 @@ The exact artifact set depends on rigor and on the prompts that were executed.
 
 - [How phases map to configuration](configuration.md#phases)
 - [Build waves and parallelism](configuration.md#execution)
+- [Specification definition](spec-definition.md)
+- [Fast dev interventions](fast-dev.md)
 - [Customization: adding a phase](customization.md#adding-a-phase)
 - [Full design specification](../orchid-sdd-design.md)

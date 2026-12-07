@@ -35,6 +35,18 @@ export const STEERING_KINDS = [
 
 export const EFFORTS = ["low", "medium", "high", "extra-high", "ultra"];
 
+export const FAST_KINDS = [
+  "bugfix",
+  "feature",
+  "tech-debt",
+  "dependency",
+  "refactor",
+  "maintenance",
+  "other",
+];
+
+export const SPEC_MODES = ["dynamic", "fixed"];
+
 export const DEFAULT_CONFIG = {
   version: 1,
   project: { name: "project", profile: "custom", default_branch: "main" },
@@ -62,6 +74,24 @@ export const DEFAULT_CONFIG = {
     enabled: ["PM", "DEV", "QE"],
     search_paths: [".orchid/personas", "domains/*/personas"],
     overrides: {},
+  },
+  spec: {
+    enabled: true,
+    personas: [],
+    mode: "dynamic",
+    allow_persona_additions: true,
+    min_personas: 2,
+    max_personas: 6,
+    max_rounds: 12,
+    context_memory_limit: 12,
+    require_approval: true,
+  },
+  fast_dev: {
+    enabled: true,
+    default_kind: "bugfix",
+    max_prompts: 8,
+    handover: "when_relevant",
+    require_clean_tree: true,
   },
   constitution: {
     layers: ["skill:default", "profile", "project"],
@@ -264,6 +294,24 @@ export const CONFIG_SCHEMA = S.map({
       S.map({ authority: S.enum("advisory", "blocking"), file: S.str, phases: S.list(S.str) }),
     ),
   }),
+  spec: S.map({
+    enabled: S.bool,
+    personas: S.list(S.str),
+    mode: S.enum(...SPEC_MODES),
+    allow_persona_additions: S.bool,
+    min_personas: S.int,
+    max_personas: S.int,
+    max_rounds: S.int,
+    context_memory_limit: S.int,
+    require_approval: S.bool,
+  }),
+  fast_dev: S.map({
+    enabled: S.bool,
+    default_kind: S.enum(...FAST_KINDS),
+    max_prompts: S.int,
+    handover: S.enum("when_relevant", "always", "never"),
+    require_clean_tree: S.bool,
+  }),
   constitution: S.map({
     layers: S.list(S.str),
     require_adr_for_deviation: S.bool,
@@ -442,7 +490,66 @@ export function validateConfig(raw) {
   validateSteering(raw.steering, errors);
   validateModels(raw.models, errors);
   validateAgents(raw.agents, errors);
+  validateSpec(raw.spec, errors);
+  validateFastDev(raw.fast_dev, errors);
   return errors;
+}
+
+function validateSpec(spec, errors) {
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return;
+  if (spec.min_personas !== undefined && (!Number.isInteger(spec.min_personas) || spec.min_personas < 1)) {
+    errors.push("spec.min_personas must be a positive integer");
+  }
+  if (spec.max_personas !== undefined && (!Number.isInteger(spec.max_personas) || spec.max_personas < 1)) {
+    errors.push("spec.max_personas must be a positive integer");
+  }
+  if (
+    Number.isInteger(spec.min_personas) &&
+    Number.isInteger(spec.max_personas) &&
+    spec.min_personas > spec.max_personas
+  ) {
+    errors.push("spec.min_personas must not exceed spec.max_personas");
+  }
+  if (spec.max_rounds !== undefined && (!Number.isInteger(spec.max_rounds) || spec.max_rounds < 1)) {
+    errors.push("spec.max_rounds must be a positive integer");
+  }
+  if (
+    spec.context_memory_limit !== undefined &&
+    (!Number.isInteger(spec.context_memory_limit) || spec.context_memory_limit < 0)
+  ) {
+    errors.push("spec.context_memory_limit must be a non-negative integer");
+  }
+  if (Array.isArray(spec.personas)) {
+    const seen = new Set();
+    for (const id of spec.personas) {
+      if (typeof id !== "string" || !id.trim()) {
+        errors.push("spec.personas must contain persona IDs");
+        continue;
+      }
+      if (seen.has(id)) errors.push(`spec.personas has a duplicate: ${id}`);
+      seen.add(id);
+    }
+    if (
+      Number.isInteger(spec.min_personas) &&
+      spec.personas.length > 0 &&
+      spec.personas.length < spec.min_personas
+    ) {
+      errors.push("spec.personas must contain at least spec.min_personas entries");
+    }
+    if (
+      Number.isInteger(spec.max_personas) &&
+      spec.personas.length > spec.max_personas
+    ) {
+      errors.push("spec.personas must not exceed spec.max_personas entries");
+    }
+  }
+}
+
+function validateFastDev(fastDev, errors) {
+  if (!fastDev || typeof fastDev !== "object" || Array.isArray(fastDev)) return;
+  if (fastDev.max_prompts !== undefined && (!Number.isInteger(fastDev.max_prompts) || fastDev.max_prompts < 1)) {
+    errors.push("fast_dev.max_prompts must be a positive integer");
+  }
 }
 
 function validateAgents(agents, errors) {
@@ -696,6 +803,30 @@ function renderAgentsBlock(agents = DEFAULT_CONFIG.agents) {
   return out;
 }
 
+function renderSpecBlock(spec = DEFAULT_CONFIG.spec) {
+  let out = "spec:\n";
+  out += `  enabled: ${spec.enabled === false ? "false" : "true"}\n`;
+  out += `  personas: [${(spec.personas || DEFAULT_CONFIG.spec.personas).join(", ")}]\n`;
+  out += `  mode: ${spec.mode || "dynamic"}\n`;
+  out += `  allow_persona_additions: ${spec.allow_persona_additions === false ? "false" : "true"}\n`;
+  out += `  min_personas: ${Number.isInteger(spec.min_personas) ? spec.min_personas : 2}\n`;
+  out += `  max_personas: ${Number.isInteger(spec.max_personas) ? spec.max_personas : 6}\n`;
+  out += `  max_rounds: ${Number.isInteger(spec.max_rounds) ? spec.max_rounds : 12}\n`;
+  out += `  context_memory_limit: ${Number.isInteger(spec.context_memory_limit) ? spec.context_memory_limit : 12}\n`;
+  out += `  require_approval: ${spec.require_approval === false ? "false" : "true"}\n`;
+  return out;
+}
+
+function renderFastDevBlock(fastDev = DEFAULT_CONFIG.fast_dev) {
+  let out = "fast_dev:\n";
+  out += `  enabled: ${fastDev.enabled === false ? "false" : "true"}\n`;
+  out += `  default_kind: ${fastDev.default_kind || "bugfix"}\n`;
+  out += `  max_prompts: ${Number.isInteger(fastDev.max_prompts) ? fastDev.max_prompts : 8}\n`;
+  out += `  handover: ${fastDev.handover || "when_relevant"}\n`;
+  out += `  require_clean_tree: ${fastDev.require_clean_tree === false ? "false" : "true"}\n`;
+  return out;
+}
+
 function renderSteeringBlock(steering = DEFAULT_CONFIG.steering) {
   let out = "steering:\n";
   out += `  enabled: [${steering.enabled.join(", ")}]\n`;
@@ -749,6 +880,8 @@ export function renderConfig({
   steering = DEFAULT_CONFIG.steering,
   models = DEFAULT_CONFIG.models,
   agents = DEFAULT_CONFIG.agents,
+  spec = DEFAULT_CONFIG.spec,
+  fastDev = DEFAULT_CONFIG.fast_dev,
 }) {
   const knowledgeFolder = paths.knowledgeFolder || ".knowledge";
   const docblocksFolder = paths.docblocksFolder || "docs/knowledge/docblocks";
@@ -807,6 +940,8 @@ constitution:
   lock: true
 
 ${renderAgentsBlock(agents)}
+${renderSpecBlock(spec)}
+${renderFastDevBlock(fastDev)}
 ${renderSteeringBlock(steering)}
 ${renderModelsBlock(models)}
 sources: []

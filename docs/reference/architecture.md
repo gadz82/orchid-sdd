@@ -104,6 +104,11 @@ Each phase produces artifacts and a gate. The agent owns the substance; the CLI
 records the decision. Human gates are explicit; “the command succeeded” is not
 proof of approval. See [Phases and gates](phases.md).
 
+Two alternative entry points reuse the same state, artifacts and audit:
+[specification definition](spec-definition.md) is a gate-free workshop before an
+iteration, and [fast dev interventions](fast-dev.md) start a bounded iteration at
+build with G1–G3/G6 skipped and one batch CR at the end.
+
 ## Memory loop
 
 ```text
@@ -164,6 +169,8 @@ does not merge them into the root config. See [Workspace mode](workspace.md).
 ## Related reference
 
 - [Phases and gates](phases.md)
+- [Specification definition](spec-definition.md)
+- [Fast dev interventions](fast-dev.md)
 - [Memory model](memory.md)
 - [Configuration](configuration.md)
 - [Full design specification](../orchid-sdd-design.md)

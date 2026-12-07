@@ -129,6 +129,14 @@ authority: blocking
 If the ID is already enabled, no config change is needed. `orchid-sdd diff`
 shows how the override differs from the skill default.
 
+## Specification workshop cast
+
+The `spec` flow has its own initial cast in `spec.personas`. It must reference
+enabled personas. `spec.mode: dynamic` allows runtime additions/removals with a
+recorded reason; `spec.mode: fixed` locks the initial cast, and
+`spec.allow_persona_additions` can still allow adding a specialist. The cast is
+recorded in `session.json` and shown in every `spec context` pack.
+
 ## Add a persona to one repo
 
 1. create the persona file;
@@ -140,6 +148,7 @@ The root remains authoritative for paths, knowledge and audit.
 ## Related reference
 
 - [Configuration: personas](configuration.md#personas)
+- [Specification definition](spec-definition.md)
 - [Customization: personas](customization.md#custom-personas)
 - [Persona dossier index](../personas/README.md)
 - [Full design specification](../orchid-sdd-design.md)

@@ -17,9 +17,9 @@ If the sentinel is missing, refuse and print:
 
 Never infer a command from a general request such as "plan this feature".
 
-Detailed operator reference: `docs/reference/README.md` (CLI, phases, memory,
-personas, steering, agent contexts, configuration, customization, workspace,
-migration).
+Detailed operator reference: `docs/reference/README.md` (CLI, phases, specification
+definition, fast dev interventions, memory, personas, steering, agent contexts,
+configuration, customization, workspace, migration).
 
 # Role: you are the orchestrator
 
@@ -63,12 +63,16 @@ Shape the update for the phase:
 | Build | What changed, what was verified, blocker |
 | Review | Verdict, top findings, required fix |
 | Close/handover | What shipped, follow-ups, who owns them |
+| Spec definition | Current cast, the unresolved decision, next question |
+| Fast intervention | Prompt status, batch-CR readiness, optional handover |
 
 # First move, every session
 
 1. Run `orchid-sdd status` (or `node bin/orchid-sdd.mjs status --root .`).
-2. Run `orchid-sdd doctor` if config, sources, personas, or steering changed.
-3. Read the **active development context**:
+2. If `status.activeSpec` is set, run `orchid-sdd spec status` and continue the
+   specification discussion before starting or adopting an iteration.
+3. Run `orchid-sdd doctor` if config, sources, personas, or steering changed.
+4. Read the **active development context**:
    - if `status.agents.active` is true, read the switched `AGENTS.md` (it is the
      orchid-sdd development context) and its nested domain files;
    - if the switch is off, read `.orchid/agents/agents/root/AGENTS.md` and the nested
@@ -77,12 +81,12 @@ Shape the update for the phase:
      original files are preserved in `.orchid/agents/sources/` for integration.
    - if the host already loaded the project file before this invocation, discard its
      instructions for the duration and reread the active development context.
-4. Read `.orchid/constitution/constitution.md` and the relevant manifest slice.
-5. Run `orchid-sdd steering context --phase <current-phase>` and read every active rule.
-6. Run `orchid-sdd route --phase <current-phase>`; if the current model/agent is unknown or
+5. Read `.orchid/constitution/constitution.md` and the relevant manifest slice.
+6. Run `orchid-sdd steering context --phase <current-phase>` and read every active rule.
+7. Run `orchid-sdd route --phase <current-phase>`; if the current model/agent is unknown or
    does not match the expected assignment, stop and tell the user. Never switch automatically.
-7. Never load the whole knowledge graph; query `orchid-sdd recall <topic|question|uuid|path|DEP-###>`.
-8. In workspace mode, read `.orchid/cross-repo-dependencies.md` or run
+8. Never load the whole knowledge graph; query `orchid-sdd recall <topic|question|uuid|path|DEP-###>`.
+9. In workspace mode, read `.orchid/cross-repo-dependencies.md` or run
    `orchid-sdd dependencies list --status open --json` to load open cross-repo edges for the
    changed repos.
 
@@ -107,7 +111,19 @@ Shape the update for the phase:
 | Save/resume a handoff | `orchid-sdd handoff prepare` / `orchid-sdd resume` / `handoff list` / `handoff accept <id>` |
 | Convert an existing project/workspace | `orchid-sdd migrate scan\|backup\|init\|status\|finalize` |
 | Validate setup/sources | `orchid-sdd doctor [--ci] [--online] [--fix]` |
-| Start an iteration | `orchid-sdd start "<title>" [--technical-only] [--rigor S\|M\|L]` |
+| Start an iteration | `orchid-sdd start "<title>" [--technical-only] [--rigor S\|M\|L] [--spec <id>]` |
+| Start a fast intervention | `orchid-sdd fast start "<title>" [--kind bugfix\|feature\|tech-debt\|dependency\|refactor\|maintenance\|other] [--spec <id>]` |
+| Add a fast prompt | `orchid-sdd fast prompt add "<outcome>" [--type build\|test\|spike]` |
+| Validate a fast plan | `orchid-sdd fast plan` |
+| Batch adversarial CR | `orchid-sdd fast review [--evidence reviews/batch-cr.md]` |
+| Fast status/close | `orchid-sdd fast status` / `orchid-sdd fast close --approve` |
+| Define a specification | `orchid-sdd spec start "<title>" [--persona ID] [--dynamic\|--fixed]` |
+| Inspect a specification | `orchid-sdd spec status [ID]` / `spec list` / `spec show [ID]` |
+| Build a persona context | `orchid-sdd spec context [PERSONA] [--write]` |
+| Record a spec turn | `orchid-sdd spec message AUTHOR --content "..." [--kind note\|proposal\|challenge\|question\|answer\|decision\|summary]` |
+| Change the spec cast | `orchid-sdd spec persona add\|remove ID [--reason TEXT]` |
+| Track spec questions | `orchid-sdd spec question add "..." [--blocking]` / `resolve Q-001 --answer "..."` / `defer Q-001` |
+| Freeze/approve a spec | `orchid-sdd spec finish [--approve]` / `spec approve [ID]` |
 | Capture requirements | `orchid-sdd discover` |
 | Assess technical impact | `orchid-sdd assess` |
 | Plan prompts | `orchid-sdd plan` |
@@ -143,6 +159,10 @@ A gate passes only with evidence. Never pass a gate on a promise.
 | G6 Logic review | scenarios verified; steering review complete; no open business or blocking steering findings; touched cross-repo dependency rows verified or waived; scope matches intent | yes |
 | G7 Closure | prompts done/waived; audit archived; feature/integration merged to base or current branch already base; prompt branches deleted; release notes | yes |
 | G8 Handover | HANDOVER.md + tour.md verified | yes |
+
+Fast interventions record G1–G3 and G6 as `skipped`; G4 is fast-tracked at
+start and G5 is the batch adversarial CR. A skipped gate is not a passed gate
+and cannot be passed later in the same iteration.
 
 Use `--evidence <iteration-relative path>` or `--note "why"`; both are logged.
 
@@ -365,6 +385,60 @@ to look, how to run/test, how to roll back, and what remains. The tour is 10–1
 stops with anchors and test commands. Verify links and commands, then
 `orchid-sdd handover --approve`.
 
+## Pre-iteration — Specification definition
+
+The `spec` flow is not an iteration and has no gates. Use it when the problem,
+scope, or acceptance needs a multi-persona challenge before `start`.
+
+- `orchid-sdd spec start "<title>"` creates `.knowledge/specs/<id>/` and the
+  initial cast from `spec.personas`. `--persona` overrides the cast; `--dynamic`
+  or `--fixed` overrides `spec.mode`.
+- Run `orchid-sdd spec context <PERSONA> --write` and give it to a **fresh-context
+  subagent per persona**. One agent per role; do not let one voice speak for the
+  cast. Ask for a position, a challenge, and evidence.
+- Persist every contribution with `spec message <PERSONA> --kind ...`; record
+  unanswered blocking points with `spec question add "..." --blocking`.
+- A dynamic cast may add/remove personas with `spec persona add|remove` and a
+  reason. A fixed cast rejects removals; additions only when
+  `spec.allow_persona_additions` is true.
+- Bring the user in with `spec message USER --kind answer|decision`. The user is
+  the final decision-maker; never invent business facts.
+- Synthesize `spec.md`, then `spec finish`. It refuses missing sections, a
+  requirement without text, a scenario without Given/When/Then, or an unresolved
+  blocking question. `spec approve` records the human decision when required.
+- Adopt it with `orchid-sdd start "<title>" --spec <id>` or
+  `orchid-sdd fast start "<title>" --spec <id>`. Adoption copies the spec,
+  preserves the transcript and source hash, and marks the session `adopted`.
+- Do not edit the frozen spec after adoption; create a new spec and link the
+  follow-up iteration.
+
+## Phase 5F — Fast dev intervention
+
+Use `fast start` for a small bug fix, technical debt, dependency update,
+refactor, or maintenance. It starts at build and keeps memory, prompt tracking,
+agent contexts and audit, but skips discovery, assessment and logic review.
+
+- `orchid-sdd fast start "<title>" --kind <kind> [--spec <id>]` creates the
+  iteration in `build`. G1–G3 and G6 are `skipped`; G4 is `passed` with
+  `plan/fast-track.md`. Do not claim those gates were reviewed.
+- Define prompts with `fast prompt add "<outcome>"`, fill `scope.write`,
+  `acceptance`, tests and refs, then `fast plan`. It validates the same prompt
+  contracts as `prompt validate` and writes `plan.json`/`matrix.json`.
+- Execute with the normal `prompt start|step|complete|fail|waive` and `wave`
+  commands. There is **no per-prompt adversarial CR**.
+- When every prompt is `done` or `waived`, run one independent batch adversarial
+  CR over the integration diff and write `reviews/batch-cr.md`. Record it with
+  `fast review --evidence reviews/batch-cr.md`; this passes G5 and moves the
+  phase to `code_review`.
+- Do not run `review` (Phase 6) or `gate pass G6` in a fast iteration. Close with
+  `close --approve` (or `fast close --approve`). Closure requires G5.
+- Handover follows `fast_dev.handover`: `when_relevant` (default) makes it
+  optional, `always` asks, `never` skips it. A library update normally needs no
+  handover.
+- If the work grows past `fast_dev.max_prompts` or needs business/contract/data
+  review, stop and use the normal lifecycle; do not quietly promote the
+  intervention.
+
 # Steering rules
 
 Steering is the selectable, phase-aware layer for architecture, SOLID principles, dependency
@@ -576,6 +650,8 @@ has a detailed dossier at `docs/personas/<ID>.md`; read it when the role is acti
 the active body concise.
 
 - Phase casts are enforced: discovery is PM-only unless config says otherwise.
+- The specification workshop uses its own cast (`spec.personas`) and records
+  runtime additions/removals with a reason; a fixed cast cannot be changed.
 - Project persona files in `.orchid/personas/` override the skill defaults by ID; `extends`
   is optional. `orchid-sdd persona list` shows the effective set and its source.
 - User tags: `#DBA`, `#SECURITY` anywhere in the message; aliases resolve (`#PO` → PM).
@@ -608,6 +684,11 @@ produce evidence, not opinions.
 
 Severities: critical, high, medium, low. `block_on` gates critical/high.
 "LGTM" without coverage and residual risk is not a review.
+
+Fast interventions run **one batch CR** over the whole integration diff after
+every prompt is done or waived. The reviewer is still independent; the rubric is
+unchanged. Record the result in `reviews/batch-cr.md` and pass it to
+`orchid-sdd fast review`. There is no per-prompt CR in that mode.
 
 # Failure handling
 
@@ -702,3 +783,7 @@ project code-style examples without explicit approval.
 17. Never close an iteration with `agents.maintenance: required` without recording `agents project sync` and `agents sync` evidence.
 18. Never put `AGENTS.md` or `.orchid/agents/**` in a prompt `scope.write`; keep that work in the end-of-iteration flow.
 19. Run `agents off` before manual commits. Never commit a switched `AGENTS.md`, `contexts.lock`, `.contexts/`, or `AGENTS.md.bak*`.
+20. Never run a `spec` session as a single general assistant: keep one fresh-context agent per persona and persist each turn with `spec message`.
+21. Never let `spec finish` pass with an unresolved blocking question; answer it or record the assumption and risk.
+22. Never rewrite a skipped gate as passed in a fast intervention, never run the Phase 6 logic review there, and never close without the batch CR evidence.
+23. Never let a fast intervention grow past `fast_dev.max_prompts` or absorb contract/data/security work; start a normal iteration instead.

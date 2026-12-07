@@ -139,7 +139,17 @@ export function orchidReadme(config) {
 Next:
 
 \`\`\`bash
-orchid-sdd start "<title>"
+# Define a specification with a persona cast, then adopt it
+orchid-sdd spec start "<title>"
+orchid-sdd spec finish --approve
+orchid-sdd start "<title>" --spec <spec-id>
+
+# Or run a small fix without the discovery/assessment ceremony
+orchid-sdd fast start "<title>" --kind bugfix
+orchid-sdd fast prompt add "<outcome>"
+orchid-sdd fast plan
+orchid-sdd fast review --evidence reviews/batch-cr.md
+orchid-sdd close --approve
 \`\`\`
 `;
 }
@@ -366,6 +376,21 @@ export function runSetup(root, skillRoot, options = {}) {
     // an `agents` key inherit the non-breaking `warn` default.
     maintenance: options.agentsMaintenance || "required",
   };
+  const coreSpecPersonas = ["PM", "DEV", "QE"].filter((id) => personas.includes(id));
+  const specConfig = {
+    ...DEFAULT_CONFIG.spec,
+    ...(options.spec || {}),
+    personas:
+      (options.spec && options.spec.personas) ||
+      (coreSpecPersonas.length ? coreSpecPersonas : personas).slice(
+        0,
+        DEFAULT_CONFIG.spec.max_personas,
+      ),
+  };
+  const fastDevConfig = {
+    ...DEFAULT_CONFIG.fast_dev,
+    ...(options.fastDev || {}),
+  };
   const configText = renderConfig({
     projectName,
     profileId,
@@ -377,6 +402,8 @@ export function runSetup(root, skillRoot, options = {}) {
     steering: steeringConfig,
     models: options.models || DEFAULT_CONFIG.models,
     agents: agentsConfig,
+    spec: specConfig,
+    fastDev: fastDevConfig,
   });
   const configPath = path.join(root, "orchid-sdd.yml");
   const statePath = path.join(root, ".orchid", "state.json");
@@ -403,6 +430,7 @@ export function runSetup(root, skillRoot, options = {}) {
     `${pathConfig.knowledgeFolder}/index`,
     `${pathConfig.knowledgeFolder}/context`,
     `${pathConfig.knowledgeFolder}/iterations`,
+    `${pathConfig.knowledgeFolder}/specs`,
     `${pathConfig.knowledgeFolder}/input`,
     `${pathConfig.knowledgeFolder}/run-log`,
     pathConfig.docblocksFolder,
@@ -491,7 +519,7 @@ export function runSetup(root, skillRoot, options = {}) {
     path.join(root, pathConfig.knowledgeFolder, "input", "README.md"),
     "# Input\n\nDrop source specs here, or declare external sources in `orchid-sdd.yml`.\n",
   );
-  for (const file of ["run-log", "index", "events", "iterations"]) {
+  for (const file of ["run-log", "index", "events", "iterations", "specs"]) {
     writeIfAbsent(path.join(root, pathConfig.knowledgeFolder, file, ".gitkeep"), "");
   }
   writeIfAbsent(path.join(root, pathConfig.docblocksFolder, ".gitkeep"), "");
@@ -573,7 +601,7 @@ export function runSetup(root, skillRoot, options = {}) {
   );
   if (config.agents.enabled) {
     process.stdout.write(
-      `             project AGENTS.md is user-owned; the development context switches on at \`orchid-sdd start\`\n`,
+      `             project AGENTS.md is user-owned; the development context switches on at \`orchid-sdd start\` or \`fast start\`\n`,
     );
   }
   process.stdout.write(`  state      G0 passed\n`);

@@ -43,6 +43,7 @@ import {
   deactivateAgentContexts,
   reconcileAgentContext,
 } from "./agents.mjs";
+import { adoptSpec, assertSpecAdoptable } from "./spec.mjs";
 
 function context(root) {
   const loaded = loadConfig(root);
@@ -99,19 +100,38 @@ function validateTitle(raw, maxChars) {
   return title;
 }
 
-function nextAction(phase) {
+export function nextAction(phase, state = null, config = null) {
+  if (state && state.iterationMode === "fast") {
+    const handoverPolicy = (config && config.fast_dev && config.fast_dev.handover) || "when_relevant";
+    const fastActions = {
+      build:
+        "Define prompts with `orchid-sdd fast prompt add \"<outcome>\"`, fill scope/acceptance, run `orchid-sdd fast plan`, execute them, then `orchid-sdd fast review --evidence reviews/batch-cr.md`.",
+      code_review:
+        "Run `orchid-sdd close --approve`. A handover is optional for a fast intervention.",
+      closed:
+        handoverPolicy === "always"
+          ? "Ask \"Do you want to start the technical handover?\" If yes, run `orchid-sdd handover`, then `orchid-sdd handover --approve`."
+          : handoverPolicy === "never"
+            ? "Fast intervention complete; handover is disabled by config."
+            : "Fast intervention complete. Run `orchid-sdd handover` only if this change needs a human walkthrough or rollback tour.",
+      handover: "Iteration complete.",
+      abandoned: "Start a new iteration with `orchid-sdd start` or `orchid-sdd fast start`.",
+    };
+    if (fastActions[phase]) return fastActions[phase];
+  }
   const actions = {
     intent: "Ask whether to create a feature branch and which base (main/develop); write intent/prd.md and intent/trd.md, then `orchid-sdd gate pass G1 --evidence intent/prd.md`.",
     discovery: "Apply steering, capture discovery/Gherkin/questionnaires, write discovery/steering.md; then `orchid-sdd gate pass G2 --evidence discovery/gherkin`.",
     assessment: "Run the impact lenses and negotiation; then `orchid-sdd gate pass G3 --evidence assessment/negotiation.md`.",
     planning: "Generate the prompt DAG and cost estimate; then `orchid-sdd gate pass G4 --evidence plan/plan.json`.",
     build: "Prepare a wave with `orchid-sdd wave start <N>`; start up to max_parallel prompts, then `orchid-sdd wave reconcile <N> --test`; finally `orchid-sdd gate pass G5 --note \"all prompts reviewed\"`.",
+    code_review: "Run `orchid-sdd close --approve` after the batch CR evidence is recorded.",
     logic_review: "Verify scenarios and steering, write reviews/logic-review.md and reviews/steering-review.md; ask the human \"Approve the changes and move forward.\" Then `orchid-sdd gate pass G6 --evidence reviews/logic-review.md`.",
     closed: "Ask \"Do you want to start the technical handover?\" If yes, run `orchid-sdd handover`, then `orchid-sdd handover --approve`.",
     handover: "Iteration complete.",
     abandoned: "Start a new iteration with `orchid-sdd start`.",
     setup: "Run `orchid-sdd setup`.",
-    ready: "Run `orchid-sdd start \"<title>\"`.",
+    ready: "Run `orchid-sdd start \"<title>\"` or `orchid-sdd fast start \"<title>\"`.",
     complete: "Iteration complete.",
   };
   return actions[phase] || "Run `orchid-sdd status`.";
@@ -136,6 +156,9 @@ export function start(root, args) {
   });
   assertClean(root, config, { allowDirty: Boolean(args.allowDirty) });
   const title = validateTitle(args.title, Number(config.governance.title_max_chars) || 500);
+  if (args.spec) {
+    assertSpecAdoptable(root, config, args.spec, { force: Boolean(args.force) });
+  }
   const base = `${today()}-${slugify(title)}`;
   const existing = new Set(listIterations(root, config));
   let iteration = base;
@@ -168,13 +191,15 @@ export function start(root, args) {
   const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   fs.writeFileSync(
     path.join(dir, "intent", "title.md"),
-    `# ${title}\n\n- Raw title: ${title}\n- Normalized: ${title}\n- Characters: ${title.length}/${config.governance.title_max_chars}\n- Technical only: ${technicalOnly ? "yes" : "no"}\n- Rigor: ${rigor} (proposed)\n- Started: ${timestamp}\n\n${technicalOnly ? "This is a purely technical change; the PRD is a change statement with a rationale.\n" : ""}`,
+    `# ${title}\n\n- Raw title: ${title}\n- Normalized: ${title}\n- Characters: ${title.length}/${config.governance.title_max_chars}\n- Technical only: ${technicalOnly ? "yes" : "no"}\n- Rigor: ${rigor} (proposed)\n- Mode: standard\n- Specification: ${args.spec || "none"}\n- Started: ${timestamp}\n\n${technicalOnly ? "This is a purely technical change; the PRD is a change statement with a rationale.\n" : ""}`,
     "utf8",
   );
 
   state.activeIteration = iteration;
   state.iterationTitle = title;
   state.iterationRigor = rigor;
+  state.iterationMode = "standard";
+  state.iterationKind = null;
   state.phase = "intent";
   // Prompt IDs are iteration-local. Keeping the previous iteration's prompt
   // map makes attempt counters and prompt list lie about the new iteration.
@@ -194,8 +219,15 @@ export function start(root, args) {
   appendEvent(root, config, state, {
     type: "iteration.started",
     subject: `urn:orchid:iteration:${iteration}`,
-    payload: { id: iteration, title, rigor, technicalOnly, startedAt: timestamp },
+    payload: { id: iteration, title, rigor, technicalOnly, mode: "standard", startedAt: timestamp },
   }, { locked: true });
+  let adopted = null;
+  if (args.spec) {
+    adopted = adoptSpec(root, config, state, args.spec, dir, {
+      fast: false,
+      force: Boolean(args.force),
+    });
+  }
   writeProjection(root, config, state);
 
   let agents = null;
@@ -216,18 +248,19 @@ export function start(root, args) {
 
   if (args.json) {
     process.stdout.write(
-      `${formatJson({ id: iteration, title, rigor, phase: "intent", agents })}\n`,
+      `${formatJson({ id: iteration, title, rigor, mode: "standard", phase: "intent", spec: adopted ? adopted.id : null, agents })}\n`,
     );
     return 0;
   }
   process.stdout.write(`Started ${iteration}\n`);
   process.stdout.write(`  ${title}\n`);
+  if (adopted) process.stdout.write(`  spec: ${adopted.id} adopted into intent/specification.md\n`);
   if (agents && agents.active) {
     process.stdout.write(
       `  agents     on (${agents.mode}) · ${(agents.targets || []).length} context(s)\n`,
     );
   }
-  process.stdout.write(`  ${nextAction("intent")}\n`);
+  process.stdout.write(`  ${nextAction("intent", state, config)}\n`);
   return 0;
 }
 
@@ -251,6 +284,16 @@ export function gate(root, args) {
   const name = String(args.gate || "").toUpperCase();
   if (!/^G[0-8]$/.test(name)) throw new OrchidError("gate must be one of G0..G8");
   if (!["pass", "fail"].includes(action)) throw new OrchidError("gate action must be pass, fail, or status");
+  if (state.iterationMode === "fast" && name === "G6") {
+    throw new OrchidError(
+      "fast interventions do not run Phase 6 logic review; G6 stays skipped. Use `orchid-sdd fast review` for the batch adversarial CR.",
+    );
+  }
+  if (state.gates[name] === "skipped" && action === "pass") {
+    throw new OrchidError(
+      `gate ${name} was skipped by the fast intervention policy; start a standard iteration to execute it`,
+    );
+  }
   if (name === "G5" && action === "pass") {
     const waves = Object.values(state.currentWaves || {});
     if (waves.length) {
@@ -317,6 +360,11 @@ export function phaseCommand(root, args, name) {
   requireActive(state);
   const spec = PHASES[name];
   if (!spec) throw new OrchidError(`unknown phase command: ${name}`);
+  if (state.iterationMode === "fast") {
+    throw new OrchidError(
+      `iteration "${state.activeIteration}" is a fast intervention; use fast prompt/plan/review commands instead of \`${name}\``,
+    );
+  }
   if (state.gates[spec.gate] !== "passed") {
     throw new OrchidError(`gate ${spec.gate} must be passed before ${name}; run \`orchid-sdd gate pass ${spec.gate} --evidence <path>\``);
   }
@@ -411,7 +459,7 @@ export function phaseCommand(root, args, name) {
     );
   }
   printRouting(routing);
-  process.stdout.write(`  ${nextAction(spec.target)}\n`);
+  process.stdout.write(`  ${nextAction(spec.target, state, config)}\n`);
   return 0;
 }
 
@@ -452,7 +500,14 @@ export function close(root, args) {
     throw new OrchidError(`wave ${id} is still active; run wave reconcile or wave abort first`);
   }
   assertNoPromptArtifacts(root, config, state, { force: Boolean(args.force) });
-  if (state.gates.G6 !== "passed") {
+  const fast = state.iterationMode === "fast";
+  if (fast) {
+    if (state.gates.G5 !== "passed") {
+      throw new OrchidError(
+        "the batch adversarial CR must be recorded before closure; run `orchid-sdd fast review --evidence reviews/batch-cr.md`",
+      );
+    }
+  } else if (state.gates.G6 !== "passed") {
     throw new OrchidError("gate G6 (logic review) must be passed before closure");
   }
   if (!args.approve) {
@@ -487,12 +542,12 @@ export function close(root, args) {
   writeState(root, state);
   writeProjection(root, config, state);
   if (args.json) {
-    process.stdout.write(`${formatJson({ closed: id, archived: moved })}\n`);
+    process.stdout.write(`${formatJson({ closed: id, mode: state.iterationMode, archived: moved })}\n`);
     return 0;
   }
   process.stdout.write(`Closed ${id}\n`);
   process.stdout.write(`  archived: ${moved.length ? moved.join(", ") : "nothing"}\n`);
-  process.stdout.write(`  ${nextAction("closed")}\n`);
+  process.stdout.write(`  ${nextAction("closed", state, config)}\n`);
   return 0;
 }
 
@@ -621,6 +676,10 @@ export function resume(root, args) {
   let lastClosed = null;
   let last = null;
   let lastMemory = null;
+  let iterationMode = "standard";
+  let iterationKind = null;
+  let activeSpec = state.activeSpec || null;
+  let lastSpec = state.lastSpec || null;
   let prompts = {};
   let runs = {};
   let activePrompts = {};
@@ -653,6 +712,8 @@ export function resume(root, args) {
       active = payload.id;
       phase = "intent";
       title = payload.title || null;
+      iterationMode = payload.mode || "standard";
+      iterationKind = payload.kind || null;
       prompts = {};
       runs = {};
       activePrompts = {};
@@ -685,8 +746,18 @@ export function resume(root, args) {
       gates.G8 = "passed";
     } else if (event.type === "gate.passed" && payload.gate) {
       gates[payload.gate] = "passed";
+    } else if (event.type === "gate.skipped" && payload.gate) {
+      gates[payload.gate] = "skipped";
     } else if (event.type === "gate.failed" && payload.gate) {
       gates[payload.gate] = "failed";
+    } else if (event.type === "spec.started" && payload.id) {
+      activeSpec = payload.id;
+    } else if (event.type === "spec.adopted" && payload.id) {
+      if (activeSpec === payload.id) activeSpec = null;
+      lastSpec = payload.id;
+    } else if (event.type === "spec.abandoned" && payload.id) {
+      if (activeSpec === payload.id) activeSpec = null;
+      lastSpec = payload.id;
     } else if (event.type === "prompt.started" && payload.prompt && payload.run) {
       prompts[payload.prompt.id] = { ...payload.prompt };
       runs[payload.run.id] = { ...payload.run };
@@ -853,6 +924,10 @@ export function resume(root, args) {
   state.lastIteration = lastClosed || state.lastIteration;
   state.phase = phase;
   state.iterationTitle = title || state.iterationTitle;
+  state.iterationMode = iterationMode;
+  state.iterationKind = iterationKind;
+  state.activeSpec = activeSpec;
+  state.lastSpec = lastSpec;
   state.gates = gates;
   state.lastEvent = last ? last.eventId : state.lastEvent;
   state.memoryEvent = lastMemory ?? state.memoryEvent;
@@ -890,7 +965,11 @@ export function resume(root, args) {
       `${formatJson({
         activeIteration: active,
         phase,
+        mode: iterationMode,
+        kind: iterationKind,
         gates,
+        activeSpec,
+        lastSpec,
         lastEvent: state.lastEvent,
         handoff: acceptedHandoff ? acceptedHandoff.data.id : null,
         currentPrompt: state.currentPrompt,
@@ -902,6 +981,8 @@ export function resume(root, args) {
     return 0;
   }
   process.stdout.write(`Resumed at ${phase}${active ? ` (${active})` : ""}\n`);
+  if (iterationMode === "fast") process.stdout.write(`  mode: fast${iterationKind ? ` (${iterationKind})` : ""}\n`);
+  if (activeSpec) process.stdout.write(`  active spec: ${activeSpec}\n`);
   if (acceptedHandoff) process.stdout.write(`  handoff ${acceptedHandoff.data.id}\n`);
   if (state.currentPrompt) {
     const prompt = state.prompts[state.currentPrompt];
@@ -965,6 +1046,10 @@ export function status(root, args) {
     project: config.project.name,
     profile: config.project.profile,
     phase: state.phase,
+    mode: state.iterationMode,
+    kind: state.iterationKind,
+    activeSpec: state.activeSpec,
+    lastSpec: state.lastSpec,
     activeIteration: state.activeIteration,
     lastIteration: state.lastIteration,
     iterationTitle: state.iterationTitle,
@@ -982,15 +1067,17 @@ export function status(root, args) {
     steeringArtifact: steering.rules.length ? steeringArtifact(state.phase) : null,
     routing,
     agents,
-    next: nextAction(state.phase),
+    next: nextAction(state.phase, state, config),
   };
   if (args.json) {
     process.stdout.write(`${formatJson(payload)}\n`);
     return 0;
   }
   process.stdout.write(`Project  ${config.project.name} (${config.project.profile})\n`);
-  process.stdout.write(`Phase    ${state.phase}\n`);
+  process.stdout.write(`Phase    ${state.phase}${state.iterationMode === "fast" ? ` (fast${state.iterationKind ? `: ${state.iterationKind}` : ""})` : ""}\n`);
   process.stdout.write(`Active   ${state.activeIteration || "—"}\n`);
+  if (state.activeSpec) process.stdout.write(`Spec     ${state.activeSpec} (active)\n`);
+  else if (state.lastSpec) process.stdout.write(`Spec     ${state.lastSpec} (last)\n`);
   if (state.iterationTitle) process.stdout.write(`Title    ${state.iterationTitle}\n`);
   const gates = Object.entries(state.gates).map(([name, value]) => `${name}:${value}`).join(" ");
   process.stdout.write(`Gates    ${gates}\n`);
