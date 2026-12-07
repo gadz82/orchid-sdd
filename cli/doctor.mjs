@@ -7,6 +7,7 @@ import { loadSteering, validateSteeringRefs } from "./steering.mjs";
 import { validateWorkspace } from "./workspace.mjs";
 import { CONTEXT } from "./setup.mjs";
 import { checkProjection, loadManifestNodes, paths, readState, recallIndexProblem, writeProjection } from "./store.mjs";
+import { setupPhase } from "./lifecycle.mjs";
 import { ensureDir, exists, formatJson, readJson, readText, writeJson } from "./util.mjs";
 import { LEDGER_FILE, formatLedgerDiagnostic, parseRelatedIds, readLedger } from "./dependencies.mjs";
 import { readStateLock, withStateLock } from "./lock.mjs";
@@ -66,6 +67,7 @@ export function runDoctor(root, skillRoot, options = {}) {
   for (const [label, dir] of [
     ["knowledge", p.knowledge],
     ["specs", path.join(p.knowledge, "specs")],
+    ["lifecycle", path.resolve(root, config.lifecycle.folder || ".orchid/phases")],
     ["docblocks", p.docblocks],
     ["constitution", p.constitution],
     ["customizations", p.customizations],
@@ -96,7 +98,10 @@ export function runDoctor(root, skillRoot, options = {}) {
           fixes.push("updated state.configHash");
         }
       }
-      if (state.gates && state.gates.G0 !== "passed") warn("gate G0 is not passed");
+      const setup = setupPhase(config);
+      if (state.gates && setup && state.gates[setup.gate] !== "passed") {
+        warn(`gate ${setup.gate} is not passed`);
+      }
       const active = Object.keys(state.activePrompts || {});
       const maxParallel = Number(config.execution.max_parallel) || 1;
       if (active.length > maxParallel) {

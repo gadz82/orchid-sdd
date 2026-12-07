@@ -62,6 +62,8 @@ the *why*, the *plan*, the *evidence* and the *code* connected.
   review, closure and handover.
 - **Project-specific judgement** — personas, a constitution, steering rules and
   selectable architecture/repository patterns.
+- **A customizable lifecycle** — phases and gates are data files; add, disable,
+  reorder or rename them without changing the skill package.
 - **Task-sized model routing** — map effort levels to an expected coding agent
   and model, verify the active one, and carry the expectation across handoffs.
 - **Dual agent contexts** — user-owned project `AGENTS.md` files stay useful without
@@ -333,6 +335,7 @@ commands accept `--json`; run `orchid-sdd --help` for the authoritative list.
 | **Iteration** | `start`, `gate`, `discover`, `assess`, `plan`, `build`, `review`, `close`, `handover`, `abandon`, `resume` | Drive the lifecycle |
 | **Specification** | `spec start/status/list/show/context/message/persona/question/finish/approve/abandon` | Brainstorm and freeze a pre-iteration specification |
 | **Fast intervention** | `fast start/prompt/plan/review/status/close` | Start at build and batch the adversarial CR |
+| **Lifecycle** | `phases list/show/gates/validate`, `phase <id>` | Inspect or run configured phases and gates |
 | **Waves** | `wave start`, `wave status`, `wave reconcile`, `wave abort` | Prepare, inspect, merge and clean parallel work |
 | **Prompts** | `prompt start`, `prompt step`, `prompt complete`, `prompt fail`, `prompt waive`, `prompt validate` | Record execution and validate contracts |
 | **Memory** | `record`, `recall`, `index`, `lint`, `new-uuid` | Write, retrieve, rebuild and validate knowledge |
@@ -396,6 +399,12 @@ or tests can be fixed and retried without re-merging completed prompts.
 
 Full phase descriptions, artifact locations, gate ownership and the build/wave
 flow are in **[Phases and gates](docs/reference/phases.md)**.
+
+The table above is the default catalog. Each phase is a Markdown file with YAML
+front matter; project phases and overrides live in `.orchid/phases/`, and
+`lifecycle.*` enables, disables and orders them. Add a `security_review` phase,
+disable `assessment`, or move `handover` without editing the skill package. See
+**[Customizable lifecycle](docs/reference/lifecycle.md)**.
 
 ---
 
@@ -618,6 +627,7 @@ owns defaults and the CLI; your project owns policy.
 |---|---|---|
 | Project settings | `orchid-sdd.yml` | Paths, profiles, execution, reviews, governance, sources |
 | Personas | `.orchid/personas/*.md` + `personas.enabled` | Add a role, override phases/authority |
+| Lifecycle | `.orchid/phases/*.md` + `lifecycle.*` | Add/disable/reorder phases and gates |
 | Steering | `.orchid/steering/*.md` + `steering.phases` | Add or override architecture/style/repository rules |
 | Constitution | `constitution_folder` | Project-wide engineering rules and includes |
 | Templates | `customizations_folder` | PRD, TRD, prompt, CR, handover and tour templates |
@@ -627,18 +637,40 @@ owns defaults and the CLI; your project owns policy.
 
 ### Adding a phase
 
-The phase set is part of the skill contract, not a runtime config key. If the
-built-in lifecycle is not enough, prefer one of these first:
+The lifecycle is now data-driven. A phase is a Markdown file with YAML front
+matter, and the effective order is configuration:
 
-1. add a **steering rule** and map it to an existing phase;
-2. model the work as a **prompt type** (`build`, `test`, `spike`) inside build;
-3. use an additional **gate** or review artifact without adding a phase.
+1. add `.orchid/phases/security-review.md` (or copy
+   `.skill/templates/phases/phase.md`);
+2. give it an `id`, `title`, `kind`, `gate`, `gate_title` and optional
+   `requires`/`checks`/`personas`;
+3. add or reorder it in `lifecycle.order`, or disable an existing phase with
+   `lifecycle.disabled`;
+4. inspect with `orchid-sdd phases list`, `phases gates` and `phases show <id>`;
+5. run it with `orchid-sdd phase security_review` and pass its gate.
 
-A genuinely new phase is a skill-package change. It requires updating
-`PHASE_NAMES` and validation in `cli/config.mjs`, the phase/gate mapping and
-`nextAction()` in `cli/phases.mjs`, steering phase enums and schemas, `SKILL.md`,
-the design document and tests. The step-by-step recipe with a worked example is
-in **[Customization](docs/reference/customization.md#adding-a-phase)**.
+Example:
+
+```yaml
+lifecycle:
+  order: [intent, discovery, assessment, security_review, planning, build, logic_review, closure, handover]
+  disabled: []
+  phases:
+    security_review:
+      gate_owner: human
+  gates:
+    G3:
+      title: Technical assessment accepted
+```
+
+If `requires` is omitted, the phase is linked to the previous enabled phase's
+gate. Disabling a phase therefore bridges its predecessor gate to the next phase
+instead of deadlocking the lifecycle. `required: true` phases (setup and closure)
+cannot be disabled. Custom gate ids must be unique; use a prefix such as `G-SEC`.
+
+Details and a worked example:
+**[Customizable lifecycle](docs/reference/lifecycle.md)** and
+**[Customization](docs/reference/customization.md#adding-a-phase)**.
 
 The complete option-by-option reference is in
 **[Configuration](docs/reference/configuration.md)**.
@@ -721,8 +753,8 @@ npm test
 The test suite covers setup, doctor, config validation, memory, gates, lifecycle,
 waves, worktrees, leases, workspace mode, migration, personas, steering, model
 routing, handoffs, the specification workshop and adoption, fast interventions,
-and the project/development agent-context lifecycle in both library and native
-modes.
+configurable phase catalogs and gates, and the project/development agent-context
+lifecycle in both library and native modes.
 
 Repository layout, test/benchmark instructions, CI checks and current limits are
 in **[Operations](docs/reference/operations.md)**.
@@ -736,6 +768,7 @@ in **[Operations](docs/reference/operations.md)**.
 | Install with my agent | [Installation and agent setup](docs/reference/installation.md) |
 | Look up a command | [CLI reference](docs/reference/cli.md) |
 | Understand the lifecycle | [Phases and gates](docs/reference/phases.md) |
+| Add, disable or reorder phases and gates | [Customizable lifecycle](docs/reference/lifecycle.md) |
 | Define a specification with personas | [Specification definition](docs/reference/spec-definition.md) |
 | Run a fast fix/maintenance iteration | [Fast dev interventions](docs/reference/fast-dev.md) |
 | Understand the actors | [Architecture](docs/reference/architecture.md) |

@@ -8,6 +8,7 @@ project README is the short introduction and entry point.
 | [Installation and agent setup](installation.md) | Requirements, npm/checkout/plugin installs, OpenCode, Claude Code, Codex and generic agents, quick start |
 | [CLI reference](cli.md) | Every command family, common options, typical flows and recovery commands |
 | [Phases and gates](phases.md) | The lifecycle from intent to handover, gate ownership, artifacts and approvals |
+| [Customizable lifecycle](lifecycle.md) | Phase files, gate definitions, enable/disable/reorder, project overrides |
 | [Specification definition](spec-definition.md) | The pre-iteration multi-persona workshop, cast policy, context packs and adoption |
 | [Fast dev interventions](fast-dev.md) | Starting at build, batch CR, skipped gates and optional handover |
 | [Memory model](memory.md) | Events, manifest, indexes, `record`, `recall`, anchors, docblocks and lint |

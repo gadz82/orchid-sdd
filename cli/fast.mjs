@@ -15,6 +15,15 @@ import { validatePrompts } from "./prompts.mjs";
 import { close, nextAction } from "./phases.mjs";
 import { adoptSpec, assertSpecAdoptable } from "./spec.mjs";
 import {
+  activeGateIds,
+  gateById,
+  isKnownPhase,
+  lifecyclePhases,
+  phaseById,
+  rolePhase,
+  setupPhase,
+} from "./lifecycle.mjs";
+import {
   activateAgentContexts,
   deactivateAgentContexts,
 } from "./agents.mjs";
@@ -173,8 +182,7 @@ Commands, tests, and review evidence live in the execution and review artifacts.
     );
 }
 
-function fastTrackText(state, config) {
-  const skipped = ["G1", "G2", "G3", "G6"];
+function fastTrackText(state, config, build, skippedGates, entryGates) {
   return `# Fast intervention — gate and review policy
 
 - Iteration: ${state.activeIteration}
@@ -184,7 +192,11 @@ function fastTrackText(state, config) {
 
 ## Skipped gates
 
-${skipped.map((gate) => `- ${gate}: skipped by the fast intervention policy`).join("\n")}
+${skippedGates.map((gate) => `- ${gate}: skipped by the fast intervention policy`).join("\n")}
+
+## Fast-tracked entry gates
+
+${entryGates.map((gate) => `- ${gate}: passed by the explicit intervention request`).join("\n")}
 
 The iteration starts from the point where a normal iteration enters build. The
 scope is the user's explicit intervention request. Discovery, assessment, and
@@ -196,7 +208,7 @@ the safety net.
 - No per-prompt adversarial CR.
 - One adversarial batch CR after every prompt is done or waived:
   \`orchid-sdd fast review --evidence reviews/batch-cr.md\`.
-- No Phase 6 logic review, so G6 stays skipped.
+- No Phase 6 logic review, so the logic-review gate stays skipped.
 
 ## Handover
 
@@ -220,8 +232,12 @@ function resetIterationState(state) {
   state.currentWaves = {};
   state.lastWave = null;
   state.lastHandoff = null;
+}
+
+function resetGates(state, config) {
+  const setup = setupPhase(config);
   state.gates = Object.fromEntries(
-    Object.keys(state.gates).map((gate) => [gate, gate === "G0" ? state.gates.G0 || "passed" : "pending"]),
+    activeGateIds(config).map((gate) => [gate, setup && gate === setup.gate ? "passed" : "pending"]),
   );
 }
 
@@ -287,19 +303,32 @@ export function fastCommand(root, skillRoot, args = {}) {
     ]) {
       ensureDir(path.join(dir, sub));
     }
+    const build = rolePhase(config, "build");
+    const closure = rolePhase(config, "closure");
+    if (!build) throw new OrchidError("the lifecycle has no build phase; fast interventions cannot be used");
+    if (!closure) throw new OrchidError("the lifecycle has no closure phase; fast interventions cannot be used");
+    const logicReview = rolePhase(config, "logic_review");
+    const lifecycle = lifecyclePhases(config);
+    const buildIndex = lifecycle.findIndex((phase) => phase.id === build.id);
+    const entryGates = [...(build.requires || [])];
+    const skippedGates = new Set();
+    for (let index = 0; index < buildIndex; index += 1) {
+      const gate = lifecycle[index].gate;
+      if (gate && !entryGates.includes(gate)) skippedGates.add(gate);
+    }
+    if (logicReview && logicReview.gate && !entryGates.includes(logicReview.gate)) {
+      skippedGates.add(logicReview.gate);
+    }
     state.activeIteration = iteration;
     state.iterationTitle = title;
     state.iterationRigor = "S";
     state.iterationMode = "fast";
     state.iterationKind = kind;
-    state.phase = "build";
+    state.phase = build.id;
     resetIterationState(state);
-    state.gates.G0 = state.gates.G0 || "passed";
-    state.gates.G1 = "skipped";
-    state.gates.G2 = "skipped";
-    state.gates.G3 = "skipped";
-    state.gates.G4 = "passed";
-    state.gates.G6 = "skipped";
+    resetGates(state, config);
+    for (const gate of entryGates) state.gates[gate] = "passed";
+    for (const gate of skippedGates) state.gates[gate] = "skipped";
 
     const timestamp = nowIso();
     fs.writeFileSync(
@@ -334,7 +363,11 @@ export function fastCommand(root, skillRoot, args = {}) {
       iteration,
       prompts: [],
     });
-    fs.writeFileSync(path.join(dir, "plan", "fast-track.md"), fastTrackText(state, config), "utf8");
+    fs.writeFileSync(
+      path.join(dir, "plan", "fast-track.md"),
+      fastTrackText(state, config, build, [...skippedGates], entryGates),
+      "utf8",
+    );
 
     writeState(root, state);
     appendEvent(root, config, state, {
@@ -350,22 +383,24 @@ export function fastCommand(root, skillRoot, args = {}) {
         startedAt: timestamp,
       },
     }, { locked: true });
-    for (const gate of ["G1", "G2", "G3", "G6"]) {
+    for (const gate of skippedGates) {
       appendEvent(root, config, state, {
         type: "gate.skipped",
         subject: `gate:${gate}`,
         payload: { gate, note: "fast intervention policy", evidence: rel(root, path.join(dir, "plan", "fast-track.md")) },
       }, { locked: true });
     }
-    appendEvent(root, config, state, {
-      type: "gate.passed",
-      subject: "gate:G4",
-      payload: {
-        gate: "G4",
-        note: "fast track: scope approved at intervention start",
-        evidence: rel(root, path.join(dir, "plan", "fast-track.md")),
-      },
-    }, { locked: true });
+    for (const gate of entryGates) {
+      appendEvent(root, config, state, {
+        type: "gate.passed",
+        subject: `gate:${gate}`,
+        payload: {
+          gate,
+          note: "fast track: scope approved at intervention start",
+          evidence: rel(root, path.join(dir, "plan", "fast-track.md")),
+        },
+      }, { locked: true });
+    }
     appendEvent(root, config, state, {
       type: "fast.started",
       subject: `urn:orchid:iteration:${iteration}`,
@@ -373,8 +408,8 @@ export function fastCommand(root, skillRoot, args = {}) {
     }, { locked: true });
     appendEvent(root, config, state, {
       type: "phase.changed",
-      subject: "phase:build",
-      payload: { phase: "build", mode: "fast" },
+      subject: `phase:${build.id}`,
+      payload: { phase: build.id, mode: "fast" },
     }, { locked: true });
     let adopted = null;
     if (args.spec) {
@@ -419,7 +454,9 @@ export function fastCommand(root, skillRoot, args = {}) {
     process.stdout.write(`Started fast intervention ${iteration}\n`);
     process.stdout.write(`  ${title}\n`);
     process.stdout.write(`  kind: ${kind}\n`);
-    process.stdout.write(`  gates: G1-G3 skipped, G4 passed, G6 skipped (batch CR at the end)\n`);
+    process.stdout.write(
+      `  gates: ${[...skippedGates].join(", ") || "none"} skipped; ${entryGates.join(", ") || "none"} fast-tracked; batch CR at the end\n`,
+    );
     if (adopted) process.stdout.write(`  spec: ${adopted.id} adopted\n`);
     if (agents && agents.active) {
       process.stdout.write(`  agents: on (${agents.mode}) · ${(agents.targets || []).length} context(s)\n`);
@@ -556,6 +593,11 @@ export function fastCommand(root, skillRoot, args = {}) {
 
   if (action === "review" || action === "cr") {
     requireFastIteration(state);
+    const build = rolePhase(config, "build");
+    if (!build) throw new OrchidError("the lifecycle has no build phase; fast interventions cannot be used");
+    const codeReview = rolePhase(config, "code_review");
+    const logicReview = rolePhase(config, "logic_review");
+    const reviewPhase = codeReview && codeReview.enabled ? codeReview.id : build.id;
     const waves = Object.values(state.currentWaves || {});
     if (waves.length) {
       throw new OrchidError(
@@ -587,14 +629,14 @@ export function fastCommand(root, skillRoot, args = {}) {
         `batch CR evidence is missing: ${rel(root, evidence)}. Write the independent review first, then rerun.`,
       );
     }
-    state.gates.G5 = "passed";
-    state.gates.G6 = "skipped";
-    state.phase = "code_review";
+    state.gates[build.gate] = "passed";
+    if (logicReview) state.gates[logicReview.gate] = "skipped";
+    state.phase = reviewPhase;
     writeState(root, state);
     appendEvent(root, config, state, {
       type: "phase.changed",
-      subject: "phase:code_review",
-      payload: { phase: "code_review", mode: "fast" },
+      subject: `phase:${reviewPhase}`,
+      payload: { phase: reviewPhase, mode: "fast" },
     }, { locked: Boolean(args.__locked) });
     appendEvent(root, config, state, {
       type: "fast.review_passed",
@@ -608,9 +650,9 @@ export function fastCommand(root, skillRoot, args = {}) {
     }, { locked: Boolean(args.__locked) });
     appendEvent(root, config, state, {
       type: "gate.passed",
-      subject: "gate:G5",
+      subject: `gate:${build.gate}`,
       payload: {
-        gate: "G5",
+        gate: build.gate,
         note: args.note || "batch adversarial CR passed",
         evidence: exists(evidence) ? rel(root, evidence) : null,
       },
@@ -618,12 +660,12 @@ export function fastCommand(root, skillRoot, args = {}) {
     writeProjection(root, config, state);
     if (args.json) {
       process.stdout.write(
-        `${formatJson({ id: state.activeIteration, gate: "G5", evidence: exists(evidence) ? rel(root, evidence) : null })}\n`,
+        `${formatJson({ id: state.activeIteration, gate: build.gate, evidence: exists(evidence) ? rel(root, evidence) : null })}\n`,
       );
       return 0;
     }
     process.stdout.write(`Batch CR recorded for ${state.activeIteration}\n`);
-    process.stdout.write(`  ${nextAction("code_review", state, config)}\n`);
+    process.stdout.write("  Run `orchid-sdd close --approve`. A handover is optional for a fast intervention.\n");
     return 0;
   }
 
@@ -660,7 +702,15 @@ export function fastCommand(root, skillRoot, args = {}) {
     if (prompts.length) {
       process.stdout.write(`  prompts: ${payload.prompts.join(" ")}\n`);
     }
-    process.stdout.write(`  ${nextAction(state.phase, state, config)}\n`);
+    const build = rolePhase(config, "build");
+    const codeReview = rolePhase(config, "code_review");
+    const fastPhase =
+      build && state.phase === build.id
+        ? "build"
+        : codeReview && state.phase === codeReview.id
+          ? "code_review"
+          : state.phase;
+    process.stdout.write(`  ${nextAction(fastPhase, state, config)}\n`);
     return 0;
   }
 

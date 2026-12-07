@@ -145,6 +145,10 @@ fast_dev:
   require_clean_tree: true
 ```
 
+Fast interventions require an enabled `build` phase and an enabled `closure`
+phase. The roles are stable, so renaming those phases or their gates does not
+break the fast flow; disabling either role does.
+
 ## When not to use it
 
 Use the normal lifecycle when the change:

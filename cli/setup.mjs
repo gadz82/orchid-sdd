@@ -13,6 +13,7 @@ import {
 import { buildRouting, loadPersonas, loadProfile, resolvePersona, validatePersonaRefs } from "./registry.mjs";
 import { loadSteering, validateSteeringRefs } from "./steering.mjs";
 import { newState, paths, readState, writeProjection, writeState } from "./store.mjs";
+import { setupPhase } from "./lifecycle.mjs";
 import { withStateLock } from "./lock.mjs";
 import { OrchidError, ensureDir, exists, formatJson, readText, writeJson } from "./util.mjs";
 import { detectWorkspaceRepos, findWorkspaceRoot, workspaceConfig, writeRepoFragments } from "./workspace.mjs";
@@ -154,7 +155,50 @@ orchid-sdd close --approve
 `;
 }
 
-export function steeringReadme() {
+export function phasesReadme() {
+  return `# Project phases and gates
+
+The lifecycle is data-driven. The shipped phase files live in \`.skill/phases/\`;
+project overrides live here. Add a Markdown file with YAML front matter to add a
+phase, or override a shipped phase by using the same \`id\`.
+
+\`\`\`md
+---
+id: security_review
+title: Security review
+kind: lifecycle
+order: 45
+command: null
+role: null
+gate: G-SEC
+gate_title: Security review passed
+gate_owner: human
+gate_evidence: threat model reviewed; no unresolved blocking finding
+requires: [G3]        # optional; defaults to the previous enabled phase gate
+checks: []
+personas: [SECURITY]
+artifacts: [reviews/security-review.md]
+next_action: "Run \`orchid-sdd phase security_review\` and pass the gate."
+---
+# Security review
+What this phase checks and what evidence it produces.
+\`\`\`
+
+Then enable and order it in \`orchid-sdd.yml\`:
+
+\`\`\`yaml
+lifecycle:
+  order: [intent, discovery, assessment, security_review, planning, build, logic_review, closure, handover]
+\`\`\`
+
+Disable a shipped phase with \`lifecycle.disabled\`, or re-enable with
+\`lifecycle.enabled\`. \`required: true\` phases cannot be disabled. Inspect the
+effective lifecycle with \`orchid-sdd phases list\`, \`phases gates\`, or
+\`phases show <id>\`. Adding a phase creates a new gate; it must be unique.
+`;
+}
+
+function steeringReadme() {
   return `# Project steering rules
 
 Steering rules are project-owned, phase-aware rules for architecture, code style, examples,
@@ -391,6 +435,10 @@ export function runSetup(root, skillRoot, options = {}) {
     ...DEFAULT_CONFIG.fast_dev,
     ...(options.fastDev || {}),
   };
+  const lifecycleConfig = {
+    ...DEFAULT_CONFIG.lifecycle,
+    ...(options.lifecycle || {}),
+  };
   const configText = renderConfig({
     projectName,
     profileId,
@@ -404,6 +452,7 @@ export function runSetup(root, skillRoot, options = {}) {
     agents: agentsConfig,
     spec: specConfig,
     fastDev: fastDevConfig,
+    lifecycle: lifecycleConfig,
   });
   const configPath = path.join(root, "orchid-sdd.yml");
   const statePath = path.join(root, ".orchid", "state.json");
@@ -424,6 +473,7 @@ export function runSetup(root, skillRoot, options = {}) {
   const dirs = [
     ".orchid/personas",
     ".orchid/steering",
+    ".orchid/phases",
     `${pathConfig.constitutionFolder}/_profile`,
     pathConfig.customizationsFolder,
     `${pathConfig.knowledgeFolder}/events`,
@@ -511,6 +561,7 @@ export function runSetup(root, skillRoot, options = {}) {
   );
   writeIfAbsent(path.join(root, ".orchid", "personas", "README.md"), personasReadme());
   writeIfAbsent(path.join(root, ".orchid", "steering", "README.md"), steeringReadme());
+  writeIfAbsent(path.join(root, ".orchid", "phases", "README.md"), phasesReadme());
   writeIfAbsent(
     path.join(root, pathConfig.knowledgeFolder, "context", "orchid-v1.jsonld"),
     `${JSON.stringify(CONTEXT, null, 2)}\n`,
@@ -546,7 +597,8 @@ export function runSetup(root, skillRoot, options = {}) {
     state.configHash = hash;
   } else {
     state = newState(config, hash);
-    state.gates.G0 = "passed";
+    const setup = setupPhase(config);
+    if (setup) state.gates[setup.gate] = "passed";
   }
   writeState(root, state);
   writeProjection(root, config, state, { recall: true });

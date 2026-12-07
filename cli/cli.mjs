@@ -13,7 +13,9 @@ import {
   gate,
   handover,
   phaseCommand,
+  phasesCommand,
   resume,
+  runPhase,
   start,
   status,
 } from "./phases.mjs";
@@ -128,6 +130,8 @@ Iteration
   gate pass|fail G#           Record a gate with --evidence or --note
   discover | assess | plan    Advance to the next phase (gates enforced)
   build | review              Advance build / logic review
+  phase <id>                  Run a configured lifecycle phase by id
+  phases list|show|gates      Inspect the effective phases and gates
   wave start N                Prepare a wave: create worktrees and mark prompts ready
   wave status [N]             Show wave, active prompts, worktrees
   wave reconcile N            Merge prompt branches, clean worktrees, close the wave
@@ -194,6 +198,13 @@ fast options
   fast prompt add "<outcome>" [--type build|test|spike]
   fast plan  |  fast review [--evidence PATH] [--note TEXT]  |  fast status
   fast close --approve [--skip-agents]
+
+lifecycle options
+  phases list [--json]
+  phases show <id> [--json]
+  phases gates [--json]
+  phases validate
+  phase <id> [--force] [--json]
 
 skill options
   --agent opencode|claude-code|generic  --global  --dest DIR
@@ -499,6 +510,17 @@ export async function main(argv) {
           note: args.note,
           skillRoot: SKILL_ROOT,
         });
+      case "phases":
+        return phasesCommand(root, {
+          action: positional[0] || "list",
+          id: positional[1] || args.id,
+          json,
+        });
+      case "phase":
+        return runPhase(root, {
+          force: flag(args.force),
+          json,
+        }, positional[0] || args.id);
       case "discover":
       case "assess":
       case "plan":

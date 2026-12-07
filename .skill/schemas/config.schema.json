@@ -78,6 +78,53 @@
         "require_clean_tree": { "type": "boolean" }
       }
     },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": { "type": "string" },
+        "enabled": { "type": "array", "items": { "type": "string" } },
+        "disabled": { "type": "array", "items": { "type": "string" } },
+        "order": { "type": "array", "items": { "type": "string" } },
+        "phases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "title": { "type": "string" },
+              "kind": { "enum": ["bootstrap", "lifecycle", "subphase"] },
+              "order": { "type": "integer" },
+              "required": { "type": "boolean" },
+              "command": { "type": ["string", "null"] },
+              "role": { "type": ["string", "null"] },
+              "gate": { "type": ["string", "null"] },
+              "gate_title": { "type": "string" },
+              "gate_owner": { "enum": ["setup", "human", "agent", "reviewer"] },
+              "gate_evidence": { "type": "string" },
+              "requires": { "type": "array", "items": { "type": "string" } },
+              "checks": { "type": "array", "items": { "type": "string" } },
+              "personas": { "type": "array", "items": { "type": "string" } },
+              "artifacts": { "type": "array", "items": { "type": "string" } },
+              "next_action": { "type": "string" }
+            }
+          }
+        },
+        "gates": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": { "type": "string" },
+              "owner": { "enum": ["setup", "human", "agent", "reviewer"] },
+              "evidence": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "constitution": { "type": "object" },
     "agents": {
       "type": "object",

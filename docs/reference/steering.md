@@ -175,6 +175,10 @@ Record the result in `reviews/steering-review.md`; G6 can cite that file.
 
 ## Overrides
 
+Phase ids in `phases:` come from the lifecycle catalog. A custom phase can be
+mapped here once it exists in `.orchid/phases/` and is enabled in `lifecycle`.
+See [Customizable lifecycle](lifecycle.md).
+
 Override a rule by creating a project file with the same `id`:
 
 ```md

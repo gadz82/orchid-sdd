@@ -110,6 +110,26 @@ See [Fast dev interventions](fast-dev.md) for the workflow and guardrails.
 Fast interventions always skip G1–G3 and G6. They still require G5 batch-CR
 evidence before closure.
 
+## Lifecycle
+
+See [Customizable lifecycle](lifecycle.md) for the phase file format and the
+worked example.
+
+| Key | Default | Meaning / values | Acted on by |
+|---|---|---|---|
+| `lifecycle.folder` | `.orchid/phases` | Project phase files; relative to the project root | CLI |
+| `lifecycle.enabled` | `[]` | Re-enable known phase ids | CLI |
+| `lifecycle.disabled` | `[]` | Disable phase ids; their gates are removed | CLI |
+| `lifecycle.order` | `[]` | Partial or full lifecycle order; unlisted enabled phases follow by `order` | CLI |
+| `lifecycle.phases.<id>` | `{}` | Per-phase override: `enabled`, `title`, `kind`, `order`, `required`, `command`, `role`, `gate`, `gate_title`, `gate_owner`, `gate_evidence`, `requires`, `checks`, `personas`, `artifacts`, `next_action` | CLI |
+| `lifecycle.gates.<id>` | `{}` | Gate metadata override: `title`, `owner`, `evidence` | CLI |
+
+If `requires` is omitted, the phase inherits the previous enabled lifecycle
+phase's gate. Disabling a phase therefore reconnects the next phase to the
+previous gate. `required: true` phases (setup and closure) cannot be disabled.
+`models.phases`, `models.prompts[*]` and `steering.phases` are validated against
+the full known phase catalog, including disabled phases.
+
 ## Constitution
 
 | Key | Default | Meaning / values | Acted on by |
@@ -262,6 +282,8 @@ phase default. A practical starting point:
 | `L` | `high` or `extra-high` |
 
 The CLI does not infer effort from estimate; the plan author decides.
+`models.phases` and `models.prompts[*]` phase keys are validated against the
+lifecycle catalog; a custom phase can have its own effort.
 
 Set the current identity explicitly when the harness does not expose it:
 
@@ -314,7 +336,9 @@ probed.
 | `phases.logic_review.personas` | `[PM]` | Single source for the logic-review cast | CLI/Agent |
 
 Any phase key with a `personas` list is accepted; the table lists the three seeded
-phases. Every referenced persona must exist and be enabled.
+phases. Every referenced persona must exist and be enabled. Phase ids are
+validated against the full lifecycle catalog, including disabled phases; add a
+`personas` cast for a custom phase with `phases.<id>.personas`.
 
 ## Execution
 
@@ -460,6 +484,7 @@ repo.
 ## Related reference
 
 - [Customization](customization.md)
+- [Customizable lifecycle](lifecycle.md)
 - [Steering](steering.md)
 - [Personas](personas.md)
 - [Workspace mode](workspace.md)

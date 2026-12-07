@@ -109,6 +109,10 @@ Two alternative entry points reuse the same state, artifacts and audit:
 iteration, and [fast dev interventions](fast-dev.md) start a bounded iteration at
 build with G1–G3/G6 skipped and one batch CR at the end.
 
+The phase catalog itself is data-driven: `.skill/phases/*.md` ships the defaults,
+`.orchid/phases/*.md` adds or overrides them, and `lifecycle.*` selects the
+effective order and gates. See [Customizable lifecycle](lifecycle.md).
+
 ## Memory loop
 
 ```text
@@ -169,6 +173,7 @@ does not merge them into the root config. See [Workspace mode](workspace.md).
 ## Related reference
 
 - [Phases and gates](phases.md)
+- [Customizable lifecycle](lifecycle.md)
 - [Specification definition](spec-definition.md)
 - [Fast dev interventions](fast-dev.md)
 - [Memory model](memory.md)

@@ -17,9 +17,10 @@ If the sentinel is missing, refuse and print:
 
 Never infer a command from a general request such as "plan this feature".
 
-Detailed operator reference: `docs/reference/README.md` (CLI, phases, specification
-definition, fast dev interventions, memory, personas, steering, agent contexts,
-configuration, customization, workspace, migration).
+Detailed operator reference: `docs/reference/README.md` (CLI, phases,
+customizable lifecycle, specification definition, fast dev interventions, memory,
+personas, steering, agent contexts, configuration, customization, workspace,
+migration).
 
 # Role: you are the orchestrator
 
@@ -89,6 +90,8 @@ Shape the update for the phase:
 9. In workspace mode, read `.orchid/cross-repo-dependencies.md` or run
    `orchid-sdd dependencies list --status open --json` to load open cross-repo edges for the
    changed repos.
+10. If the project has custom phases, run `orchid-sdd phases list` and
+    `orchid-sdd phases gates`; the configured order and gate ids are authoritative.
 
 # Command map
 
@@ -117,6 +120,9 @@ Shape the update for the phase:
 | Validate a fast plan | `orchid-sdd fast plan` |
 | Batch adversarial CR | `orchid-sdd fast review [--evidence reviews/batch-cr.md]` |
 | Fast status/close | `orchid-sdd fast status` / `orchid-sdd fast close --approve` |
+| Inspect configured phases | `orchid-sdd phases list [--json]` / `phases show <id>` / `phases gates` |
+| Run a configured phase | `orchid-sdd phase <id> [--force]` |
+| Validate the lifecycle | `orchid-sdd phases validate` |
 | Define a specification | `orchid-sdd spec start "<title>" [--persona ID] [--dynamic\|--fixed]` |
 | Inspect a specification | `orchid-sdd spec status [ID]` / `spec list` / `spec show [ID]` |
 | Build a persona context | `orchid-sdd spec context [PERSONA] [--write]` |
@@ -438,6 +444,32 @@ agent contexts and audit, but skips discovery, assessment and logic review.
 - If the work grows past `fast_dev.max_prompts` or needs business/contract/data
   review, stop and use the normal lifecycle; do not quietly promote the
   intervention.
+
+# Customizable lifecycle
+
+Phases and gates are data-driven. The shipped catalog is `.skill/phases/*.md`;
+project phases and overrides are `.orchid/phases/*.md`; `lifecycle` in
+`orchid-sdd.yml` selects, orders and configures them. Never edit skill files to
+customize a project.
+
+- `orchid-sdd phases list` is the authoritative order. `phases gates` is the
+  authoritative gate set. `phases show <id>` prints the definition.
+- Add a phase by writing `.orchid/phases/<id>.md` with front matter (`id`, `title`,
+  `kind`, `gate`, `gate_title`, `gate_owner`, `personas`, `artifacts`,
+  `next_action`) and putting it in `lifecycle.order`.
+- If `requires` is omitted, the phase inherits the previous enabled phase's gate.
+  Do not hard-code a predecessor gate unless the flow is intentionally non-linear.
+- `lifecycle.disabled` removes a phase and its gate; the next phase reconnects to
+  the previous gate. `lifecycle.enabled` re-enables a shipped phase.
+- `required: true` phases (setup and closure) cannot be disabled. Disabling
+  `logic_review` makes closure require the build gate; disabling `handover`
+  removes the handover gate and the closure prompt.
+- Custom gates use unique ids such as `G-SEC`. Use `orchid-sdd phase <id>` to run
+  the phase and `gate pass <gate>` to record it.
+- `models.phases`, `models.prompts[*]`, `steering.phases` and `phases` persona
+  casts are validated against the full known phase catalog; unknown ids fail.
+- After changing phases or gates, run `orchid-sdd phases validate` and
+  `orchid-sdd doctor`. Never mark a custom gate passed without evidence.
 
 # Steering rules
 
@@ -787,3 +819,6 @@ project code-style examples without explicit approval.
 21. Never let `spec finish` pass with an unresolved blocking question; answer it or record the assumption and risk.
 22. Never rewrite a skipped gate as passed in a fast intervention, never run the Phase 6 logic review there, and never close without the batch CR evidence.
 23. Never let a fast intervention grow past `fast_dev.max_prompts` or absorb contract/data/security work; start a normal iteration instead.
+24. Never edit `.skill/phases/` to customize a project; add or override phase files under `.orchid/phases/`.
+25. Never disable a `required: true` phase or reuse a gate id; `phases validate` and `doctor` must pass.
+26. Never hard-code a predecessor gate in a custom phase unless the flow is intentionally non-linear; let the lifecycle infer it from the order.

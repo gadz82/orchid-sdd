@@ -13,6 +13,8 @@ overrides; the skill package owns defaults and the CLI.
 | Project settings | `orchid-sdd.yml` | Edit values; `orchid-sdd doctor` validates | CLI + agent |
 | Artifact paths | `knowledge_folder`, `docblocks_folder`, `constitution_folder`, `customizations_folder` | Setup flags or config; move data deliberately | CLI |
 | Personas | `.orchid/personas/<ID>.md` + `personas.enabled` | Create a file, enable the ID, set authority/phases | CLI + agent |
+| Lifecycle phases | `.orchid/phases/*.md` + `lifecycle.*` | Add a phase, override a shipped one, disable/reorder | CLI + agent |
+| Gates | Phase front matter + `lifecycle.gates.<id>` | Set gate id, title, owner, evidence | CLI + agent |
 | Persona overrides | `personas.overrides.<ID>` | `authority`, `phases` or `file` | CLI + agent |
 | Steering rules | `.orchid/steering/*.md` + `steering.enabled` | Create a rule, enable it, map it to phases | CLI + agent |
 | Steering overrides | `steering.overrides.<ID>` | `authority`, `phases` or `file` | CLI + agent |
@@ -136,8 +138,8 @@ those examples; a deviation requires an ADR.
 Templates are identified by their **logical path** inside `.skill/`. Override one
 by placing a file at the same path under `customizations_folder`. The shipped
 artifact set is PRD, TRD, Gherkin, questionnaire, ADR, prompt, CR, handover,
-tour, specification, specification context, fast change statement and batch CR;
-profile presets are JSON under `.skill/templates/profiles/`.
+tour, specification, specification context, fast change statement, batch CR and
+the phase definition template; profile presets are JSON under `.skill/templates/profiles/`.
 
 With default paths:
 
@@ -182,79 +184,69 @@ knowledge, workspace and audit. See [Workspace mode](workspace.md).
 
 ## Adding a phase
 
-The phase set is part of the skill contract, not a runtime config key. This is
-deliberate: gates, state, steering, model routing, artifacts and the agent
-contract all depend on a stable lifecycle.
+The phase set is data-driven. A phase is a Markdown file in `.orchid/phases/`
+(or `.skill/phases/` for the shipped defaults), and `lifecycle` in
+`orchid-sdd.yml` selects, orders and configures it.
 
-Before adding a phase, try these lower-risk alternatives:
+1. Copy `.skill/templates/phases/phase.md` to
+   `.orchid/phases/security_review.md`.
+2. Set `id`, `title`, `kind`, `gate`, `gate_title`, `gate_owner`, `personas`,
+   `artifacts` and `next_action`.
+3. Put it in `lifecycle.order` between `assessment` and `planning`.
+4. Run `orchid-sdd phases list` and `orchid-sdd phases gates` to validate the
+   effective catalog.
+5. In an iteration, run `orchid-sdd phase security_review`, write the evidence,
+   then `orchid-sdd gate pass G-SEC --evidence reviews/security-review.md`.
 
-1. **Add a steering rule** and map it to an existing phase (for example a
-   `security-review` rule under `code_review` or `logic_review`).
-2. **Model the work as a prompt type** (`build`, `test`, `spike`) inside build.
-3. **Add a review artifact** and cite it at an existing gate.
-4. **Add a project checklist** to the constitution or `AGENTS.md`.
-
-A genuinely new phase is a skill-package change. It requires code, schema, docs
-and tests to move together. The touchpoints are:
-
-| Area | File / symbol |
-|---|---|
-| Phase enum | `PHASE_NAMES` in `cli/config.mjs` |
-| Phase command mapping | `PHASES` in `cli/phases.mjs` |
-| Agent next action | `nextAction()` in `cli/phases.mjs` |
-| Gate list | `GATES` in `cli/store.mjs` and the gate-name regex in `cli/phases.mjs` |
-| CLI dispatch and help | `cli/cli.mjs` |
-| Setup/steering phase validation | `cli/setup.mjs`, `cli/steering.mjs` |
-| Config/page defaults | `DEFAULT_CONFIG` and `renderConfig()` in `cli/config.mjs` |
-| Steering phase map | seeded `steering.phases` in `cli/config.mjs` |
-| State schema | `.skill/schemas/state.schema.json` (if the gate set changes) |
-| Agent contract | `SKILL.md` |
-| Human docs | this directory and `docs/orchid-sdd-design.md` |
-| Tests | config validation, phase commands, gates, lifecycle, steering, models |
-
-### Worked example: a `security_review` phase
-
-Suppose you want a human security gate between logic review and closure. The
-current gate sequence is G6 logic review → G7 closure → G8 handover. Inserting a
-security phase means renumbering the last two gates:
-
-```text
-G6 logic review
-G7 security review   (new)
-G8 closure           (was G7)
-G9 handover          (was G8)
+```yaml
+lifecycle:
+  order: [intent, discovery, assessment, security_review, planning, build, logic_review, closure, handover]
+  phases:
+    security_review:
+      gate_owner: human
 ```
 
-This is a **breaking change** for existing projects because `state.gates` keys are
-persisted. The complete change set is:
+If `requires` is omitted, the phase inherits the previous enabled phase's gate.
+That is why an explicit `G7`/`G8` renumbering is no longer needed: custom gates
+use their own ids (`G-SEC`), and the chain is rebuilt from the order.
 
-1. Add `security_review` to `PHASE_NAMES` in `cli/config.mjs`.
-2. Add `G9` to `GATES` in `cli/store.mjs` and widen the gate-name regex in
-   `cli/phases.mjs` from `G[0-8]` to `G[0-9]`.
-3. Add the command mapping in `PHASES`:
-   ```js
-   security: { target: "security_review", gate: "G6" }
-   ```
-   The command is allowed after logic review has passed G6.
-4. Add a `nextAction` string for the new phase.
-5. Change `close` to require both G6 (logic review) and G7 (security review), and
-   to set G8 instead of G7.
-6. Change `handover` to require and set G9.
-7. Add the command to `cli/cli.mjs` dispatch and help.
-8. Add the phase to `DEFAULT_CONFIG`/`renderConfig()` and the seeded
-   `steering.phases` map.
-9. Update `SKILL.md`, the design document and the reference docs.
-10. Add tests that prove the gate order and that a wrong predecessor is refused.
-11. Provide a state migration for existing projects:
-    - old G7 (closure) → new G8;
-    - old G8 (handover) → new G9;
-    - new G7 is the security gate;
-    - an in-flight iteration may need to be closed or abandoned before migrating.
+### Disable, re-enable, reorder
 
-If you do not need human sign-off, do not add a phase. Add a blocking
-`security-review` steering rule, write `reviews/security-review.md`, and make it
-part of G6 evidence. That gives the same enforcement without changing the gate
-numbering.
+```yaml
+lifecycle:
+  disabled: [assessment]
+  order: [intent, discovery, planning, build, logic_review, closure, handover]
+```
+
+Disabling `assessment` removes `G3` from new iterations and makes `planning`
+require `G2`. `lifecycle.enabled` re-enables a phase; `required: true` phases
+(setup and closure) cannot be disabled.
+
+### Override a shipped phase
+
+Use the same `id` in `.orchid/phases/` or `lifecycle.phases.<id>`. Project files
+are merged over skill defaults; configuration fields win over front matter.
+
+```yaml
+lifecycle:
+  phases:
+    planning:
+      title: Delivery planning
+      gate_owner: agent
+  gates:
+    G3:
+      title: Technical assessment accepted
+```
+
+### When not to add a phase
+
+If you only need a new check inside an existing step, prefer a steering rule, a
+prompt type, or a review artifact. A new phase is worth it when the work needs
+its own entry/exit gate, evidence, cast, model routing and position in the
+lifecycle.
+
+Full format, fields, commands and safety rules:
+[Customizable lifecycle](lifecycle.md).
 
 ## Recipes
 
@@ -300,6 +292,7 @@ numbering.
 ## Related reference
 
 - [Configuration](configuration.md)
+- [Customizable lifecycle](lifecycle.md)
 - [Personas](personas.md)
 - [Steering](steering.md)
 - [Patterns](patterns.md)

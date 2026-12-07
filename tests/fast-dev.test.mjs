@@ -65,7 +65,7 @@ test("a fast intervention starts at build, batches CR, and closes without logic 
   const root = tmp();
   setup(root);
   const started = startFast(root);
-  assert.match(started.out, /G1-G3 skipped, G4 passed, G6 skipped/);
+  assert.match(started.out, /G1, G2, G3, G6 skipped; G4 fast-tracked/);
 
   const state = readJson(path.join(root, ".orchid", "state.json"));
   assert.equal(state.phase, "build");

@@ -324,6 +324,14 @@ fast_dev:
   max_prompts: 8
   handover: when_relevant
 
+lifecycle:
+  folder: .orchid/phases
+  enabled: []
+  disabled: []
+  order: []
+  phases: {}
+  gates: {}
+
 constitution:
   layers: [skill:default, profile, project]
   require_adr_for_deviation: true
@@ -559,6 +567,17 @@ in `SKILL.md`. At a human gate, the agent presents the evidence and ends with th
 request: **Approve the changes and move forward.** It records the gate only after an explicit
 answer.
 
+**The gate table above is the default catalog.** The lifecycle is data-driven:
+each phase is a Markdown file with YAML front matter under `.skill/phases/`;
+projects override or add phases under `.orchid/phases/` and control selection
+with `lifecycle.enabled`, `lifecycle.disabled`, `lifecycle.order`,
+`lifecycle.phases` and `lifecycle.gates`. A lifecycle phase declares its exit
+gate; when `requires` is omitted, it inherits the previous enabled phase's gate.
+That inference is what makes disabling or reordering safe. Setup and closure are
+required and cannot be disabled. `orchid-sdd phases list|show|gates|validate`
+inspects the effective catalog and `orchid-sdd phase <id>` executes a configured
+phase. See [Customizable lifecycle](reference/lifecycle.md).
+
 ### 4.7 Right-sizing and scope constraints
 
 A full lifecycle for a one-line change is waste. `governance.rigor` selects a depth, and `auto` proposes one at Phase 1 based on scope.
@@ -599,6 +618,8 @@ The skill exposes one explicit entry point with subcommands. Running `/orchid-sd
 | `/orchid-sdd fast start "<title>"` | build | Start at G4; G1–G3/G6 skipped, batch CR at the end, optional handover | G5 |
 | `/orchid-sdd fast prompt add` / `fast plan` | 5 | Define and validate fast prompt contracts; regenerate plan/matrix | G4 |
 | `/orchid-sdd fast review --evidence reviews/batch-cr.md` | 5 | One batch adversarial CR for the whole intervention | G5 |
+| `/orchid-sdd phases list\|show\|gates\|validate` | any | Inspect the effective phase catalog and gate metadata | — |
+| `/orchid-sdd phase <id>` | any | Execute a configured lifecycle phase by id | Phase entry gate |
 | `/orchid-sdd discover` | 2 | PM-led requirements capture, Gherkin, consistency scan, questionnaires | G2 |
 | `/orchid-sdd assess` | 3 | Parallel technical impact analysis, negotiation, ADRs, go/no-go | G3 |
 | `/orchid-sdd plan` | 4 | Decompose into prompts, validate the DAG, generate the matrix | G4 |

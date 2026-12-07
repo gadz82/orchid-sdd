@@ -151,6 +151,25 @@ fast-tracked; G5 is recorded by one batch adversarial CR. See
 Fast iterations can use `prompt start/step/complete`, `wave start/reconcile`, and
 `prompt validate` exactly like a normal build.
 
+## Lifecycle
+
+Phases and gates are data-driven. The shipped catalog is in `.skill/phases/`;
+project phases and overrides are in `.orchid/phases/`; `lifecycle.*` selects,
+orders and configures them. See [Customizable lifecycle](lifecycle.md).
+
+| Operation | Command | Use case |
+|---|---|---|
+| List phases | `orchid-sdd phases list [--json]` | Effective order, enabled state, gate and command |
+| Inspect one phase | `orchid-sdd phases show security_review [--json]` | Front matter and operator guidance |
+| List gates | `orchid-sdd phases gates [--json]` | Gate id, title, owner and owning phase |
+| Validate | `orchid-sdd phases validate` | Structural catalog check |
+| Run a phase | `orchid-sdd phase security_review [--force] [--json]` | Advance to any configured lifecycle phase |
+| Pass its gate | `orchid-sdd gate pass G-SEC --evidence reviews/security-review.md` | Record the configured custom gate |
+
+The named commands (`discover`, `assess`, `plan`, `build`, `review`, `close`,
+`handover`) remain aliases for the default phases. If a phase is disabled, its
+command is disabled too.
+
 ## Waves
 
 Waves are the parallel execution unit. A wave is an independently executable
@@ -417,6 +436,7 @@ orchid-sdd migrate status
 
 - [Installation and agent setup](installation.md)
 - [Phases and gates](phases.md)
+- [Customizable lifecycle](lifecycle.md)
 - [Specification definition](spec-definition.md)
 - [Fast dev interventions](fast-dev.md)
 - [Configuration](configuration.md)

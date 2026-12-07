@@ -22,6 +22,7 @@ import {
 } from "./util.mjs";
 import { INDEX_REL, ledgerIndex } from "./dependencies.mjs";
 import { withStateLock } from "./lock.mjs";
+import { activeGateIds } from "./lifecycle.mjs";
 
 export function paths(root, cfg) {
   const knowledge = path.resolve(root, cfg.knowledge_folder);
@@ -69,6 +70,7 @@ export function memoryRevision(state) {
 }
 
 export function newState(cfg, configHash) {
+  const gateIds = activeGateIds(cfg);
   return {
     schemaVersion: 1,
     skillVersion: SKILL_VERSION,
@@ -82,7 +84,7 @@ export function newState(cfg, configHash) {
     activeSpec: null,
     lastSpec: null,
     phase: "setup",
-    gates: Object.fromEntries(GATES.map((gate) => [gate, "pending"])),
+    gates: Object.fromEntries((gateIds.length ? gateIds : GATES).map((gate) => [gate, "pending"])),
     locks: {},
     prompts: {},
     runs: {},

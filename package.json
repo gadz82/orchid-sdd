@@ -28,7 +28,7 @@
     "agent-contexts": "^1.0.2"
   },
   "scripts": {
-    "test": "node --test tests/setup.test.mjs tests/memory.test.mjs tests/lifecycle.test.mjs tests/spec-definition.test.mjs tests/fast-dev.test.mjs tests/workspace.test.mjs tests/migration.test.mjs tests/plugin.test.mjs tests/personas.test.mjs tests/skill-install.test.mjs tests/profiles.test.mjs tests/steering.test.mjs tests/models.test.mjs tests/prompt-state.test.mjs tests/dependencies.test.mjs tests/recall-dependencies.test.mjs tests/recall-index.test.mjs tests/recall-versioning.test.mjs tests/prompt-validate.test.mjs tests/doctor-quality.test.mjs tests/agents-contexts.test.mjs tests/wave.test.mjs",
+    "test": "node --test tests/setup.test.mjs tests/memory.test.mjs tests/lifecycle.test.mjs tests/lifecycle-config.test.mjs tests/spec-definition.test.mjs tests/fast-dev.test.mjs tests/workspace.test.mjs tests/migration.test.mjs tests/plugin.test.mjs tests/personas.test.mjs tests/skill-install.test.mjs tests/profiles.test.mjs tests/steering.test.mjs tests/models.test.mjs tests/prompt-state.test.mjs tests/dependencies.test.mjs tests/recall-dependencies.test.mjs tests/recall-index.test.mjs tests/recall-versioning.test.mjs tests/prompt-validate.test.mjs tests/doctor-quality.test.mjs tests/agents-contexts.test.mjs tests/wave.test.mjs",
     "prepublishOnly": "npm test",
     "plugin:check": "node --test tests/plugin.test.mjs",
     "personas:check": "node --test tests/personas.test.mjs",
@@ -38,7 +38,8 @@
     "models:check": "node --test tests/models.test.mjs",
     "prompt-state:check": "node --test tests/prompt-state.test.mjs",
     "spec:check": "node --test tests/spec-definition.test.mjs",
-    "fast:check": "node --test tests/fast-dev.test.mjs"
+    "fast:check": "node --test tests/fast-dev.test.mjs",
+    "lifecycle:check": "node --test tests/lifecycle-config.test.mjs"
   },
   "keywords": [
     "sdd",

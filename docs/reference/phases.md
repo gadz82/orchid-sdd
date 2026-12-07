@@ -15,6 +15,10 @@ The CLI phase names are `intent`, `discovery`, `assessment`, `planning`, `build`
 `code_review` and `logic_review`. The `review` command moves from build to
 `logic_review`; per-prompt code review happens inside build before G5.
 
+The phase set, order and gates are configurable. The table below describes the
+default lifecycle; project phases and overrides live in `.orchid/phases/` and
+`lifecycle.*`. See [Customizable lifecycle](lifecycle.md).
+
 ## Gate summary
 
 | Gate | Phase | Authorization | Normal executor |
@@ -62,6 +66,10 @@ Two workflows sit outside the default gate sequence:
 |---|---|---|
 | Specification definition | `spec start`, `spec finish`, `spec approve` | No gates; a pre-iteration artifact |
 | Fast dev intervention | `fast start` | Starts at build; G1–G3 and G6 skipped, G4 fast-tracked, G5 batch CR, closure normal |
+
+Phase ids, gate ids and the phase order are not hard-coded in this document's
+rules; they come from the effective catalog. Run `orchid-sdd phases list` and
+`orchid-sdd phases gates` for the current project.
 
 The specification workflow is described in
 [Specification definition](spec-definition.md). The fast path is described in
@@ -308,6 +316,7 @@ The exact artifact set depends on rigor and on the prompts that were executed.
 ## Related reference
 
 - [How phases map to configuration](configuration.md#phases)
+- [Customizable lifecycle](lifecycle.md)
 - [Build waves and parallelism](configuration.md#execution)
 - [Specification definition](spec-definition.md)
 - [Fast dev interventions](fast-dev.md)

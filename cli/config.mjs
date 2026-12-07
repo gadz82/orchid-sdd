@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonicalHash, deepMerge, OrchidError } from "./util.mjs";
 import { parseYaml, YamlError } from "./yaml.mjs";
+import { loadPhaseCatalog } from "./lifecycle.mjs";
+
+const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const S = {
   str: { kind: "string" },
@@ -34,6 +38,8 @@ export const STEERING_KINDS = [
 ];
 
 export const EFFORTS = ["low", "medium", "high", "extra-high", "ultra"];
+
+const PHASE_ID_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 export const FAST_KINDS = [
   "bugfix",
@@ -92,6 +98,14 @@ export const DEFAULT_CONFIG = {
     max_prompts: 8,
     handover: "when_relevant",
     require_clean_tree: true,
+  },
+  lifecycle: {
+    folder: ".orchid/phases",
+    enabled: [],
+    disabled: [],
+    order: [],
+    phases: {},
+    gates: {},
   },
   constitution: {
     layers: ["skill:default", "profile", "project"],
@@ -312,6 +326,39 @@ export const CONFIG_SCHEMA = S.map({
     handover: S.enum("when_relevant", "always", "never"),
     require_clean_tree: S.bool,
   }),
+  lifecycle: S.map({
+    folder: S.str,
+    enabled: S.list(S.str),
+    disabled: S.list(S.str),
+    order: S.list(S.str),
+    phases: S.mapOf(
+      S.map({
+        enabled: S.bool,
+        title: S.str,
+        kind: S.enum("bootstrap", "lifecycle", "subphase"),
+        order: S.int,
+        required: S.bool,
+        command: S.any,
+        role: S.any,
+        gate: S.any,
+        gate_title: S.str,
+        gate_owner: S.enum("setup", "human", "agent", "reviewer"),
+        gate_evidence: S.str,
+        requires: S.list(S.str),
+        checks: S.list(S.str),
+        personas: S.list(S.str),
+        artifacts: S.list(S.str),
+        next_action: S.str,
+      }),
+    ),
+    gates: S.mapOf(
+      S.map({
+        title: S.str,
+        owner: S.enum("setup", "human", "agent", "reviewer"),
+        evidence: S.str,
+      }),
+    ),
+  }),
   constitution: S.map({
     layers: S.list(S.str),
     require_adr_for_deviation: S.bool,
@@ -492,7 +539,35 @@ export function validateConfig(raw) {
   validateAgents(raw.agents, errors);
   validateSpec(raw.spec, errors);
   validateFastDev(raw.fast_dev, errors);
+  validateLifecycle(raw.lifecycle, errors);
   return errors;
+}
+
+function validateLifecycle(lifecycle, errors) {
+  if (!lifecycle || typeof lifecycle !== "object" || Array.isArray(lifecycle)) return;
+  if (lifecycle.folder !== undefined) {
+    const value = lifecycle.folder;
+    if (
+      typeof value !== "string" ||
+      !value.trim() ||
+      path.isAbsolute(value) ||
+      value.split(/[\\/]/).includes("..")
+    ) {
+      errors.push("lifecycle.folder must be a relative path inside the project");
+    }
+  }
+  for (const key of ["enabled", "disabled", "order"]) {
+    if (lifecycle[key] === undefined) continue;
+    if (!Array.isArray(lifecycle[key]) || !lifecycle[key].every((entry) => typeof entry === "string")) {
+      errors.push(`lifecycle.${key} must be a list of phase ids`);
+    }
+  }
+  if (lifecycle.phases !== undefined && (!lifecycle.phases || typeof lifecycle.phases !== "object" || Array.isArray(lifecycle.phases))) {
+    errors.push("lifecycle.phases must be a mapping");
+  }
+  if (lifecycle.gates !== undefined && (!lifecycle.gates || typeof lifecycle.gates !== "object" || Array.isArray(lifecycle.gates))) {
+    errors.push("lifecycle.gates must be a mapping");
+  }
 }
 
 function validateSpec(spec, errors) {
@@ -605,8 +680,8 @@ function validateModels(models, errors) {
     }
   }
   for (const phase of Object.keys(models.phases || {})) {
-    if (!PHASE_NAMES.includes(phase)) {
-      errors.push(`models.phases.${phase} is not a recognized phase`);
+    if (!PHASE_ID_RE.test(phase)) {
+      errors.push(`models.phases.${phase} is not a valid phase id`);
     }
   }
   for (const [id, value] of Object.entries(models.prompts || {})) {
@@ -625,8 +700,8 @@ function validateModels(models, errors) {
       continue;
     }
     for (const [phase, effort] of Object.entries(value)) {
-      if (!PHASE_NAMES.includes(phase)) {
-        errors.push(`models.prompts.${id}.${phase} is not a recognized phase`);
+      if (!PHASE_ID_RE.test(phase)) {
+        errors.push(`models.prompts.${id}.${phase} is not a valid phase id`);
       }
       if (!EFFORTS.includes(effort)) {
         errors.push(`models.prompts.${id}.${phase} must be one of: ${EFFORTS.join(", ")}`);
@@ -713,8 +788,8 @@ function validateSteering(steering, errors) {
     }
   }
   for (const [phase, ids] of Object.entries(steering.phases || {})) {
-    if (!PHASE_NAMES.includes(phase)) {
-      errors.push(`steering.phases.${phase} is not a recognized phase`);
+    if (!PHASE_ID_RE.test(phase)) {
+      errors.push(`steering.phases.${phase} is not a valid phase id`);
     }
     if (!Array.isArray(ids)) continue;
     const phaseSeen = new Set();
@@ -760,7 +835,9 @@ export function loadConfig(root, { required = true } = {}) {
     throw new OrchidError(`invalid orchid-sdd.yml:\n - ${errors.join("\n - ")}`);
   }
   const config = deepMerge(DEFAULT_CONFIG, raw);
-  return { config, raw, hash: canonicalHash(config), path: file };
+  const hash = canonicalHash(config);
+  config.phaseCatalog = loadPhaseCatalog(SKILL_ROOT, root, config);
+  return { config, raw, hash, path: file };
 }
 
 function yamlString(value) {
@@ -827,6 +904,18 @@ function renderFastDevBlock(fastDev = DEFAULT_CONFIG.fast_dev) {
   return out;
 }
 
+function renderLifecycleBlock(lifecycle = DEFAULT_CONFIG.lifecycle) {
+  const asList = (value) => `[${(value || []).join(", ")}]`;
+  let out = "lifecycle:\n";
+  out += `  folder: ${yamlString(lifecycle.folder || ".orchid/phases")}\n`;
+  out += `  enabled: ${asList(lifecycle.enabled)}\n`;
+  out += `  disabled: ${asList(lifecycle.disabled)}\n`;
+  out += `  order: ${asList(lifecycle.order)}\n`;
+  out += "  phases: {}\n";
+  out += "  gates: {}\n";
+  return out;
+}
+
 function renderSteeringBlock(steering = DEFAULT_CONFIG.steering) {
   let out = "steering:\n";
   out += `  enabled: [${steering.enabled.join(", ")}]\n`;
@@ -882,6 +971,7 @@ export function renderConfig({
   agents = DEFAULT_CONFIG.agents,
   spec = DEFAULT_CONFIG.spec,
   fastDev = DEFAULT_CONFIG.fast_dev,
+  lifecycle = DEFAULT_CONFIG.lifecycle,
 }) {
   const knowledgeFolder = paths.knowledgeFolder || ".knowledge";
   const docblocksFolder = paths.docblocksFolder || "docs/knowledge/docblocks";
@@ -942,6 +1032,7 @@ constitution:
 ${renderAgentsBlock(agents)}
 ${renderSpecBlock(spec)}
 ${renderFastDevBlock(fastDev)}
+${renderLifecycleBlock(lifecycle)}
 ${renderSteeringBlock(steering)}
 ${renderModelsBlock(models)}
 sources: []

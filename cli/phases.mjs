@@ -1,7 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { PHASE_NAMES, loadConfig } from "./config.mjs";
+import { loadConfig } from "./config.mjs";
+import {
+  activeGateIds,
+  entryPhase,
+  gateById,
+  isKnownGate,
+  isKnownPhase,
+  lifecyclePhases,
+  phaseById,
+  phaseForCommand,
+  rolePhase,
+  setupPhase,
+} from "./lifecycle.mjs";
 import {
   appendEvent,
   archiveTransients,
@@ -103,13 +115,15 @@ function validateTitle(raw, maxChars) {
 export function nextAction(phase, state = null, config = null) {
   if (state && state.iterationMode === "fast") {
     const handoverPolicy = (config && config.fast_dev && config.fast_dev.handover) || "when_relevant";
+    const handoverPhase = config ? rolePhase(config, "handover") : null;
     const fastActions = {
       build:
         "Define prompts with `orchid-sdd fast prompt add \"<outcome>\"`, fill scope/acceptance, run `orchid-sdd fast plan`, execute them, then `orchid-sdd fast review --evidence reviews/batch-cr.md`.",
       code_review:
         "Run `orchid-sdd close --approve`. A handover is optional for a fast intervention.",
-      closed:
-        handoverPolicy === "always"
+      closed: !handoverPhase
+        ? "Fast intervention complete; the handover phase is disabled."
+        : handoverPolicy === "always"
           ? "Ask \"Do you want to start the technical handover?\" If yes, run `orchid-sdd handover`, then `orchid-sdd handover --approve`."
           : handoverPolicy === "never"
             ? "Fast intervention complete; handover is disabled by config."
@@ -119,14 +133,7 @@ export function nextAction(phase, state = null, config = null) {
     };
     if (fastActions[phase]) return fastActions[phase];
   }
-  const actions = {
-    intent: "Ask whether to create a feature branch and which base (main/develop); write intent/prd.md and intent/trd.md, then `orchid-sdd gate pass G1 --evidence intent/prd.md`.",
-    discovery: "Apply steering, capture discovery/Gherkin/questionnaires, write discovery/steering.md; then `orchid-sdd gate pass G2 --evidence discovery/gherkin`.",
-    assessment: "Run the impact lenses and negotiation; then `orchid-sdd gate pass G3 --evidence assessment/negotiation.md`.",
-    planning: "Generate the prompt DAG and cost estimate; then `orchid-sdd gate pass G4 --evidence plan/plan.json`.",
-    build: "Prepare a wave with `orchid-sdd wave start <N>`; start up to max_parallel prompts, then `orchid-sdd wave reconcile <N> --test`; finally `orchid-sdd gate pass G5 --note \"all prompts reviewed\"`.",
-    code_review: "Run `orchid-sdd close --approve` after the batch CR evidence is recorded.",
-    logic_review: "Verify scenarios and steering, write reviews/logic-review.md and reviews/steering-review.md; ask the human \"Approve the changes and move forward.\" Then `orchid-sdd gate pass G6 --evidence reviews/logic-review.md`.",
+  const special = {
     closed: "Ask \"Do you want to start the technical handover?\" If yes, run `orchid-sdd handover`, then `orchid-sdd handover --approve`.",
     handover: "Iteration complete.",
     abandoned: "Start a new iteration with `orchid-sdd start`.",
@@ -134,7 +141,14 @@ export function nextAction(phase, state = null, config = null) {
     ready: "Run `orchid-sdd start \"<title>\"` or `orchid-sdd fast start \"<title>\"`.",
     complete: "Iteration complete.",
   };
-  return actions[phase] || "Run `orchid-sdd status`.";
+  if (phase === "closed" && config) {
+    const handover = rolePhase(config, "handover");
+    if (!handover || !handover.enabled) return "Iteration complete; the handover phase is disabled.";
+  }
+  if (special[phase]) return special[phase];
+  const definition = config ? phaseById(config, phase) : null;
+  if (definition && definition.next_action) return definition.next_action;
+  return "Run `orchid-sdd status`.";
 }
 
 export function start(root, args) {
@@ -198,9 +212,11 @@ export function start(root, args) {
   state.activeIteration = iteration;
   state.iterationTitle = title;
   state.iterationRigor = rigor;
+  const entry = entryPhase(config);
+  if (!entry) throw new OrchidError("the configured lifecycle has no entry phase");
   state.iterationMode = "standard";
   state.iterationKind = null;
-  state.phase = "intent";
+  state.phase = entry.id;
   // Prompt IDs are iteration-local. Keeping the previous iteration's prompt
   // map makes attempt counters and prompt list lie about the new iteration.
   state.prompts = {};
@@ -212,9 +228,14 @@ export function start(root, args) {
   state.currentWaves = {};
   state.lastWave = null;
   state.lastHandoff = null;
+  const setup = setupPhase(config);
   state.gates = Object.fromEntries(
-    Object.keys(state.gates).map((gate) => [gate, gate === "G0" ? state.gates.G0 || "passed" : "pending"]),
+    activeGateIds(config).map((gate) => [
+      gate,
+      setup && gate === setup.gate ? (state.gates[gate] || "passed") : "pending",
+    ]),
   );
+  if (setup && !state.gates[setup.gate]) state.gates[setup.gate] = "passed";
   writeState(root, state);
   appendEvent(root, config, state, {
     type: "iteration.started",
@@ -248,7 +269,7 @@ export function start(root, args) {
 
   if (args.json) {
     process.stdout.write(
-      `${formatJson({ id: iteration, title, rigor, mode: "standard", phase: "intent", spec: adopted ? adopted.id : null, agents })}\n`,
+      `${formatJson({ id: iteration, title, rigor, mode: "standard", phase: entry.id, spec: adopted ? adopted.id : null, agents })}\n`,
     );
     return 0;
   }
@@ -260,7 +281,7 @@ export function start(root, args) {
       `  agents     on (${agents.mode}) · ${(agents.targets || []).length} context(s)\n`,
     );
   }
-  process.stdout.write(`  ${nextAction("intent", state, config)}\n`);
+  process.stdout.write(`  ${nextAction(entry.id, state, config)}\n`);
   return 0;
 }
 
@@ -277,16 +298,24 @@ export function gate(root, args) {
   const action = String(args.action || "status").toLowerCase();
   const steering = steeringFor(root, config, state.phase, args.skillRoot);
   if (action === "status") {
-    const rows = Object.entries(state.gates).map(([name, status]) => `  ${name}  ${status}`);
+    const rows = Object.entries(state.gates).map(([name, status]) => {
+      const def = gateById(config, name);
+      return `  ${name}  ${String(status).padEnd(9)} ${def ? `${def.title} [${def.owner}]` : ""}`.trimEnd();
+    });
     process.stdout.write(`Gates for ${state.activeIteration}\n${rows.join("\n")}\n`);
     return 0;
   }
   const name = String(args.gate || "").toUpperCase();
-  if (!/^G[0-8]$/.test(name)) throw new OrchidError("gate must be one of G0..G8");
-  if (!["pass", "fail"].includes(action)) throw new OrchidError("gate action must be pass, fail, or status");
-  if (state.iterationMode === "fast" && name === "G6") {
+  if (!isKnownGate(config, name)) {
     throw new OrchidError(
-      "fast interventions do not run Phase 6 logic review; G6 stays skipped. Use `orchid-sdd fast review` for the batch adversarial CR.",
+      `unknown gate "${name}"; run \`orchid-sdd phases gates\` to list the active gates`,
+    );
+  }
+  if (!["pass", "fail"].includes(action)) throw new OrchidError("gate action must be pass, fail, or status");
+  const logicReview = rolePhase(config, "logic_review");
+  if (state.iterationMode === "fast" && logicReview && name === logicReview.gate) {
+    throw new OrchidError(
+      `fast interventions do not run the ${logicReview.id} phase; gate ${name} stays skipped. Use \`orchid-sdd fast review\` for the batch adversarial CR.`,
     );
   }
   if (state.gates[name] === "skipped" && action === "pass") {
@@ -294,11 +323,12 @@ export function gate(root, args) {
       `gate ${name} was skipped by the fast intervention policy; start a standard iteration to execute it`,
     );
   }
-  if (name === "G5" && action === "pass") {
+  const build = rolePhase(config, "build");
+  if (build && name === build.gate && action === "pass") {
     const waves = Object.values(state.currentWaves || {});
     if (waves.length) {
       throw new OrchidError(
-        `wave ${waves[0].id} is still active; run wave reconcile or wave abort before G5`,
+        `wave ${waves[0].id} is still active; run wave reconcile or wave abort before ${name}`,
       );
     }
     assertNoPromptArtifacts(root, config, state);
@@ -306,7 +336,7 @@ export function gate(root, args) {
     const open = openPrompts(iteration);
     if (open.length) {
       throw new OrchidError(
-        `prompts are not done: ${open.map((prompt) => `${prompt.id}:${prompt.status}`).join(", ")}; finish or waive them before G5`,
+        `prompts are not done: ${open.map((prompt) => `${prompt.id}:${prompt.status}`).join(", ")}; finish or waive them before ${name}`,
       );
     }
   }
@@ -340,83 +370,100 @@ export function gate(root, args) {
   return 0;
 }
 
-const PHASES = {
-  discover: { target: "discovery", gate: "G1" },
-  assess: { target: "assessment", gate: "G2" },
-  plan: { target: "planning", gate: "G3" },
-  build: { target: "build", gate: "G4" },
-  review: { target: "logic_review", gate: "G5" },
-};
-
 export function phaseCommand(root, args, name) {
+  const { config } = context(root);
+  const phase = phaseForCommand(config, name);
+  if (!phase) {
+    throw new OrchidError(
+      `unknown or disabled phase command "${name}"; run \`orchid-sdd phases list\` to inspect the lifecycle`,
+    );
+  }
+  return runPhase(root, args, phase.id);
+}
+
+export function runPhase(root, args, phaseId) {
   if (!args.__locked) {
     return withStateLock(
       root,
-      () => phaseCommand(root, { ...args, __locked: true }, name),
-      { purpose: `phase ${name}`, ttlMs: 120000 },
+      () => runPhase(root, { ...args, __locked: true }, phaseId),
+      { purpose: `phase ${phaseId}`, ttlMs: 120000 },
     );
   }
   const { config, state } = context(root);
   requireActive(state);
-  const spec = PHASES[name];
-  if (!spec) throw new OrchidError(`unknown phase command: ${name}`);
-  if (state.iterationMode === "fast") {
+  const phase = phaseById(config, phaseId);
+  if (!phase || !isKnownPhase(config, phaseId)) {
     throw new OrchidError(
-      `iteration "${state.activeIteration}" is a fast intervention; use fast prompt/plan/review commands instead of \`${name}\``,
+      `unknown phase "${phaseId}"; run \`orchid-sdd phases list\` to inspect the lifecycle`,
     );
   }
-  if (state.gates[spec.gate] !== "passed") {
-    throw new OrchidError(`gate ${spec.gate} must be passed before ${name}; run \`orchid-sdd gate pass ${spec.gate} --evidence <path>\``);
+  if (!phase.enabled) {
+    throw new OrchidError(`phase "${phaseId}" is disabled in the lifecycle configuration`);
+  }
+  if (phase.kind !== "lifecycle") {
+    throw new OrchidError(`phase "${phaseId}" is not an executable lifecycle phase`);
+  }
+  if (state.iterationMode === "fast") {
+    throw new OrchidError(
+      `iteration "${state.activeIteration}" is a fast intervention; use fast prompt/plan/review commands instead of \`${phaseId}\``,
+    );
+  }
+  for (const gate of phase.requires || []) {
+    if (state.gates[gate] !== "passed") {
+      const definition = gateById(config, gate);
+      throw new OrchidError(
+        `gate ${gate} must be passed${definition ? ` (${definition.title})` : ""} before ${phaseId}; run \`orchid-sdd gate pass ${gate} --evidence <path>\``,
+      );
+    }
   }
   const iteration = path.join(paths(root, config).iterations, state.activeIteration);
 
-  if (name === "assess" && !args.force) {
-    const gherkin = path.join(iteration, "discovery", "gherkin");
-    const files = exists(gherkin) ? fs.readdirSync(gherkin).filter((file) => file.endsWith(".feature")) : [];
-    if (!files.length) throw new OrchidError("no Gherkin scenarios found; run discovery first or pass --force");
-  }
-
-  if (name === "review" && !args.force) {
-    const waves = Object.values(state.currentWaves || {});
-    if (waves.length) {
-      throw new OrchidError(
-        `wave ${waves[0].id} is still active; run wave reconcile or wave abort before review`,
-      );
-    }
-    const matrixFile = path.join(iteration, "plan", "matrix.json");
-    if (exists(matrixFile)) {
-      try {
-        const matrix = JSON.parse(fs.readFileSync(matrixFile, "utf8"));
-        const prompts = Array.isArray(matrix) ? matrix : matrix.prompts || [];
-        const open = prompts.filter((prompt) => !["done", "waived"].includes(prompt.status));
-        if (open.length) {
-          throw new OrchidError(`prompts are not done: ${open.map((prompt) => `${prompt.id}:${prompt.status}`).join(", ")}; pass --force to review anyway`);
+  for (const check of phase.checks || []) {
+    if (args.force) break;
+    if (check === "gherkin") {
+      const gherkin = path.join(iteration, "discovery", "gherkin");
+      const files = exists(gherkin) ? fs.readdirSync(gherkin).filter((file) => file.endsWith(".feature")) : [];
+      if (!files.length) throw new OrchidError("no Gherkin scenarios found; run discovery first or pass --force");
+    } else if (check === "prompts") {
+      const waves = Object.values(state.currentWaves || {});
+      if (waves.length) {
+        throw new OrchidError(
+          `wave ${waves[0].id} is still active; run wave reconcile or wave abort before ${phaseId}`,
+        );
+      }
+      const matrixFile = path.join(iteration, "plan", "matrix.json");
+      if (exists(matrixFile)) {
+        try {
+          const matrix = JSON.parse(fs.readFileSync(matrixFile, "utf8"));
+          const prompts = Array.isArray(matrix) ? matrix : matrix.prompts || [];
+          const open = prompts.filter((prompt) => !["done", "waived"].includes(prompt.status));
+          if (open.length) {
+            throw new OrchidError(`prompts are not done: ${open.map((prompt) => `${prompt.id}:${prompt.status}`).join(", ")}; pass --force to continue anyway`);
+          }
+        } catch (error) {
+          if (error instanceof OrchidError) throw error;
+          throw new OrchidError(`cannot read plan/matrix.json: ${error.message}`);
         }
-      } catch (error) {
-        if (error instanceof OrchidError) throw error;
-        throw new OrchidError(`cannot read plan/matrix.json: ${error.message}`);
       }
-    }
-    assertNoPromptArtifacts(root, config, state);
-  }
-
-  if (name === "handover" && !args.force) {
-    for (const file of ["HANDOVER.md", "tour.md"]) {
-      if (!exists(path.join(iteration, "handover", file))) {
-        throw new OrchidError(`handover/${file} is missing; generate it first or pass --force`);
+      assertNoPromptArtifacts(root, config, state);
+    } else if (check === "handover_docs") {
+      for (const file of ["HANDOVER.md", "tour.md"]) {
+        if (!exists(path.join(iteration, "handover", file))) {
+          throw new OrchidError(`handover/${file} is missing; generate it first or pass --force`);
+        }
       }
     }
   }
 
-  state.phase = spec.target;
-  const steering = steeringFor(root, config, spec.target, args.skillRoot);
-  const routing = routingFor(root, config, state, spec.target);
+  state.phase = phase.id;
+  const steering = steeringFor(root, config, phase.id, args.skillRoot);
+  const routing = routingFor(root, config, state, phase.id);
   writeState(root, state);
   appendEvent(root, config, state, {
     type: "phase.changed",
-    subject: `phase:${spec.target}`,
+    subject: `phase:${phase.id}`,
     payload: {
-      phase: spec.target,
+      phase: phase.id,
       steering: steering.rules.map((rule) => rule.id),
       routing: {
         effort: routing.effort,
@@ -431,10 +478,10 @@ export function phaseCommand(root, args, name) {
   if (args.json) {
     process.stdout.write(
       `${formatJson({
-        phase: spec.target,
+        phase: phase.id,
         iteration: state.activeIteration,
         steering: steering.rules.map((rule) => rule.id),
-        steeringArtifact: steeringArtifact(spec.target),
+        steeringArtifact: steeringArtifact(phase.id),
         routing: {
           effort: routing.effort,
           expected: routing.expected,
@@ -446,21 +493,113 @@ export function phaseCommand(root, args, name) {
     );
     return 0;
   }
-  process.stdout.write(`Phase: ${spec.target}\n`);
+  process.stdout.write(`Phase: ${phase.id}\n`);
   if (steering.rules.length) {
     process.stdout.write(
-      `Steering ${spec.target} (${steering.rules.length}): ${steering.rules
+      `Steering ${phase.id} (${steering.rules.length}): ${steering.rules
         .map((rule) => `${rule.id}[${rule.authority}]`)
         .join(", ")}\n`,
     );
-    process.stdout.write(`  artifact: ${steeringArtifact(spec.target)}\n`);
+    process.stdout.write(`  artifact: ${steeringArtifact(phase.id)}\n`);
     process.stdout.write(
-      `  Run \`orchid-sdd steering context --phase ${spec.target}\` and cite each rule ID in the phase artifact.\n`,
+      `  Run \`orchid-sdd steering context --phase ${phase.id}\` and cite each rule ID in the phase artifact.\n`,
     );
   }
   printRouting(routing);
-  process.stdout.write(`  ${nextAction(spec.target, state, config)}\n`);
+  process.stdout.write(`  ${nextAction(phase.id, state, config)}\n`);
   return 0;
+}
+
+export function phasesCommand(root, args = {}) {
+  const { config } = context(root);
+  const catalog = config.phaseCatalog;
+  const action = String(args.action || "list").toLowerCase();
+  if (action === "validate") {
+    if (args.json) {
+      process.stdout.write(`${formatJson({ valid: true, phases: catalog.phaseIds.length, gates: catalog.gateIds.length })}\n`);
+    } else {
+      process.stdout.write(
+        `Lifecycle valid: ${catalog.lifecycleIds.length} active phase(s), ${catalog.gateIds.length} active gate(s)\n`,
+      );
+    }
+    return 0;
+  }
+  if (action === "list") {
+    const lifecycleIds = catalog.lifecycleIds;
+    const orderedIds = [
+      ...lifecycleIds,
+      ...catalog.phaseIds.filter((id) => !lifecycleIds.includes(id)),
+    ];
+    const rows = orderedIds.map((id) => {
+      const phase = catalog.phases[id];
+      return {
+        id,
+        title: phase.title,
+        kind: phase.kind,
+        enabled: phase.enabled,
+        order: phase.order,
+        command: phase.command,
+        role: phase.role,
+        gate: phase.gate,
+        requires: phase.requires || [],
+        source: phase.source,
+        file: phase.file ? path.relative(root, phase.file).split(path.sep).join("/") : null,
+        next_action: phase.next_action,
+      };
+    });
+    if (args.json) {
+      process.stdout.write(`${formatJson(rows)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Lifecycle phases (${catalog.lifecycleIds.length} active)\n`);
+    for (const row of rows) {
+      const state = row.enabled ? "on " : "off";
+      const gate = row.gate ? `${row.gate}` : "—";
+      process.stdout.write(
+        `${row.id.padEnd(20)} ${state}  ${row.kind.padEnd(9)} gate=${gate.padEnd(8)} order=${String(row.order).padEnd(3)} ${row.command ? `cmd=${row.command}` : ""}\n`,
+      );
+    }
+    return 0;
+  }
+  if (action === "show") {
+    const id = args.id || args.target;
+    if (!id) throw new OrchidError("phases show requires a phase id");
+    const phase = phaseById(config, id);
+    if (!phase) throw new OrchidError(`unknown phase "${id}"`);
+    if (args.json) {
+      process.stdout.write(
+        `${formatJson({ ...phase, file: phase.file ? path.relative(root, phase.file).split(path.sep).join("/") : null })}\n`,
+      );
+      return 0;
+    }
+    process.stdout.write(`${phase.id} — ${phase.title}\n`);
+    process.stdout.write(`  kind:      ${phase.kind}\n`);
+    process.stdout.write(`  enabled:   ${phase.enabled ? "yes" : "no"}\n`);
+    process.stdout.write(`  order:     ${phase.order}\n`);
+    process.stdout.write(`  command:   ${phase.command || "—"}\n`);
+    process.stdout.write(`  role:      ${phase.role || "—"}\n`);
+    process.stdout.write(`  gate:      ${phase.gate || "—"}\n`);
+    process.stdout.write(`  requires:  ${(phase.requires || []).join(", ") || "—"}\n`);
+    process.stdout.write(`  source:    ${phase.source}\n`);
+    if (phase.next_action) process.stdout.write(`  next:      ${phase.next_action}\n`);
+    if (phase.body) process.stdout.write(`\n${phase.body}\n`);
+    return 0;
+  }
+  if (action === "gates") {
+    const rows = catalog.gateIds.map((id) => ({ ...catalog.gates[id] }));
+    if (args.json) {
+      process.stdout.write(`${formatJson(rows)}\n`);
+      return 0;
+    }
+    process.stdout.write(`Active gates (${rows.length})\n`);
+    for (const gate of rows) {
+      process.stdout.write(
+        `${gate.id.padEnd(10)} ${String(gate.owner).padEnd(9)} ${gate.phase.padEnd(20)} ${gate.title}\n`,
+      );
+    }
+    return 0;
+  }
+  throw new OrchidError("phases action must be list, show, gates, or validate");
 }
 
 function openPrompts(iteration) {
@@ -501,14 +640,38 @@ export function close(root, args) {
   }
   assertNoPromptArtifacts(root, config, state, { force: Boolean(args.force) });
   const fast = state.iterationMode === "fast";
+  const closure = rolePhase(config, "closure");
+  const build = rolePhase(config, "build");
+  if (!closure) {
+    throw new OrchidError("the lifecycle has no closure phase; add one before closing iterations");
+  }
   if (fast) {
-    if (state.gates.G5 !== "passed") {
+    if (!build) {
+      throw new OrchidError("the lifecycle has no build phase; fast interventions cannot be used");
+    }
+    if (state.gates[build.gate] !== "passed") {
       throw new OrchidError(
         "the batch adversarial CR must be recorded before closure; run `orchid-sdd fast review --evidence reviews/batch-cr.md`",
       );
     }
-  } else if (state.gates.G6 !== "passed") {
-    throw new OrchidError("gate G6 (logic review) must be passed before closure");
+    for (const gate of closure.requires || []) {
+      if (state.gates[gate] === "skipped") continue;
+      if (state.gates[gate] !== "passed") {
+        const definition = gateById(config, gate);
+        throw new OrchidError(
+          `gate ${gate}${definition ? ` (${definition.title})` : ""} must be passed before closure`,
+        );
+      }
+    }
+  } else {
+    for (const gate of closure.requires || []) {
+      if (state.gates[gate] !== "passed") {
+        const definition = gateById(config, gate);
+        throw new OrchidError(
+          `gate ${gate}${definition ? ` (${definition.title})` : ""} must be passed before closure`,
+        );
+      }
+    }
   }
   if (!args.approve) {
     throw new OrchidError("closure requires human approval: rerun with --approve");
@@ -526,7 +689,7 @@ export function close(root, args) {
   }
   deactivateAgentContexts(root, config, state, { locked: true, reason: "closure" });
   const id = state.activeIteration;
-  state.gates.G7 = "passed";
+  state.gates[closure.gate] = "passed";
   state.phase = "closed";
   writeState(root, state);
   const moved = archiveTransients(root, config, state);
@@ -607,8 +770,20 @@ export function handover(root, args) {
     const id = state.currentWave?.id || Object.keys(state.currentWaves || {})[0];
     throw new OrchidError(`wave ${id} is still active; run wave reconcile or wave abort first`);
   }
-  if (!["closed", "complete", "handover"].includes(state.phase)) {
+  const handoverPhase = rolePhase(config, "handover");
+  if (!handoverPhase || !handoverPhase.enabled) {
+    throw new OrchidError("the handover phase is disabled in the lifecycle configuration");
+  }
+  if (!["closed", "complete", handoverPhase.id].includes(state.phase)) {
     throw new OrchidError("handover requires a closed iteration");
+  }
+  for (const gate of handoverPhase.requires || []) {
+    if (state.gates[gate] !== "passed") {
+      const definition = gateById(config, gate);
+      throw new OrchidError(
+        `gate ${gate}${definition ? ` (${definition.title})` : ""} must be passed before handover`,
+      );
+    }
   }
   const id = state.lastIteration;
   if (!id) throw new OrchidError("no iteration to hand over");
@@ -620,12 +795,12 @@ export function handover(root, args) {
   }
   if (!args.approve) {
     state.activeIteration = id;
-    state.phase = "handover";
+    state.phase = handoverPhase.id;
     writeState(root, state);
     appendEvent(root, config, state, {
       type: "phase.changed",
-      subject: `phase:handover`,
-      payload: { phase: "handover", iteration: id },
+      subject: `phase:${handoverPhase.id}`,
+      payload: { phase: handoverPhase.id, iteration: id },
     }, { locked: Boolean(args.__locked) });
     state.activeIteration = null;
     state.lastIteration = id;
@@ -635,7 +810,7 @@ export function handover(root, args) {
     return 0;
   }
   state.activeIteration = id;
-  state.gates.G8 = "passed";
+  state.gates[handoverPhase.gate] = "passed";
   state.phase = "complete";
   writeState(root, state);
   appendEvent(root, config, state, {
@@ -702,7 +877,7 @@ export function resume(root, args) {
     runtime: null,
   };
   const acceptedHandoffs = new Set();
-  const gates = Object.fromEntries(Object.keys(state.gates).map((gate) => [gate, "pending"]));
+  const gates = Object.fromEntries(activeGateIds(config).map((gate) => [gate, "pending"]));
 
   for (const event of events) {
     last = event;
@@ -710,7 +885,8 @@ export function resume(root, args) {
     const payload = event.payload || {};
     if (event.type === "iteration.started") {
       active = payload.id;
-      phase = "intent";
+      const entry = entryPhase(config);
+      phase = entry ? entry.id : "setup";
       title = payload.title || null;
       iterationMode = payload.mode || "standard";
       iterationKind = payload.kind || null;
@@ -734,7 +910,8 @@ export function resume(root, args) {
         runtime: null,
       };
       for (const gate of Object.keys(gates)) gates[gate] = "pending";
-      gates.G0 = "passed";
+      const setup = setupPhase(config);
+      if (setup) gates[setup.gate] = "passed";
     } else if (event.type === "iteration.closed" || event.type === "iteration.abandoned") {
       if (active === payload.id) active = null;
       lastClosed = payload.id || lastClosed;
@@ -743,13 +920,14 @@ export function resume(root, args) {
       phase = payload.phase;
     } else if (event.type === "handover.accepted") {
       phase = "complete";
-      gates.G8 = "passed";
+      const handoverPhase = rolePhase(config, "handover");
+      if (handoverPhase) gates[handoverPhase.gate] = "passed";
     } else if (event.type === "gate.passed" && payload.gate) {
-      gates[payload.gate] = "passed";
+      if (gates[payload.gate] !== undefined) gates[payload.gate] = "passed";
     } else if (event.type === "gate.skipped" && payload.gate) {
-      gates[payload.gate] = "skipped";
+      if (gates[payload.gate] !== undefined) gates[payload.gate] = "skipped";
     } else if (event.type === "gate.failed" && payload.gate) {
-      gates[payload.gate] = "failed";
+      if (gates[payload.gate] !== undefined) gates[payload.gate] = "failed";
     } else if (event.type === "spec.started" && payload.id) {
       activeSpec = payload.id;
     } else if (event.type === "spec.adopted" && payload.id) {
@@ -951,7 +1129,7 @@ export function resume(root, args) {
     }
   }
 
-  const routing = PHASE_NAMES.includes(state.phase)
+  const routing = isKnownPhase(config, state.phase)
     ? routingFor(root, config, state, state.phase, state.currentPrompt)
     : null;
   writeState(root, state);
@@ -1032,7 +1210,7 @@ export function status(root, args) {
   const matrix = iteration ? matrixSummary(iteration) : null;
   const workspace = workspaceStatus(root, config);
   const steering = steeringFor(root, config, state.phase, args.skillRoot);
-  const routing = PHASE_NAMES.includes(state.phase)
+  const routing = isKnownPhase(config, state.phase)
     ? routingFor(root, config, state, state.phase)
     : null;
   const currentPrompt = state.currentPrompt && state.prompts[state.currentPrompt]
