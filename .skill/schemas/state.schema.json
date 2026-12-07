@@ -13,10 +13,14 @@
     "lastIteration": { "type": ["string", "null"] },
     "iterationTitle": { "type": ["string", "null"] },
     "iterationRigor": { "enum": ["S", "M", "L", null] },
+    "iterationMode": { "enum": ["standard", "fast", null] },
+    "iterationKind": { "type": ["string", "null"] },
+    "activeSpec": { "type": ["string", "null"] },
+    "lastSpec": { "type": ["string", "null"] },
     "phase": { "type": "string" },
     "gates": {
       "type": "object",
-      "additionalProperties": { "enum": ["pending", "passed", "failed", "in_progress"] }
+      "additionalProperties": { "enum": ["pending", "passed", "failed", "in_progress", "skipped"] }
     },
     "locks": { "type": "object" },
     "prompts": { "type": "object" },

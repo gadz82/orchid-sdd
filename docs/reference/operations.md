@@ -24,6 +24,9 @@ cli/                     CLI implementation (one helper dependency for agent con
   persona.mjs            persona list/show
   doctor.mjs             preflight
   memory.mjs             record, index, recall, lint
+  spec.mjs               pre-iteration multi-persona specification workshop
+  fast.mjs               fast interventions: start at build, plan, batch CR
+  lifecycle.mjs          phase catalog, gates, ordering, enable/disable
   phases.mjs             start, gates, phases, close, abandon, handover, resume
   cli.mjs                dispatch
 .claude-plugin/          Claude Code plugin manifest and marketplace
@@ -34,9 +37,11 @@ skills.sh.json           Vercel skills ecosystem repository page config
 .skill/
   constitution/          default source of truth for how code is written
   personas/              PM, DEV, QE + optional catalog
+  phases/                one Markdown file per lifecycle phase and gate
   steering/              default-presets, available-presets, examples
   templates/profiles/    backend, frontend, infra, monorepo, custom
-  templates/artifacts/   PRD, TRD, Gherkin, questionnaire, ADR, prompt, CR, handover
+  templates/phases/      project phase file template
+  templates/artifacts/   PRD, TRD, Gherkin, questionnaire, ADR, prompt, CR, handover, spec, fast
   schemas/               config, state, event, manifest, prompt, report, steering
 SKILL.md                 portable explicit-only agent contract
 docs/orchid-sdd-design.md
@@ -81,7 +86,10 @@ installation, every profile’s personas/tests/constitution pack, the recall ind
 and its history modes, deterministic alias resolution, parallel waves, worktrees,
 reconciliation, retries, abort, leases, workspace wave isolation, project and
 development agent contexts in library/native/copy modes, crash-journal recovery,
-symlinked project files, committed-switch guards and prompt scope boundaries.
+symlinked project files, committed-switch guards, prompt scope boundaries, the
+specification workshop and adoption, fast interventions with skipped gates,
+batch CR and optional handover, and configurable phase catalogs with custom
+gates, disabling, reordering and required-phase guards.
 
 ## Recall benchmark
 

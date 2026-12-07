@@ -22,6 +22,8 @@ with `node <path>/bin/orchid-sdd.mjs`.
 | Setting up a single repository | `orchid-sdd setup` |
 | Setting up a multi-repo workspace | `orchid-sdd setup --workspace --profile monorepo` |
 | Converting an existing project with `.knowledge`/ADRs | `orchid-sdd migrate scan`, then `migrate init` |
+| Defining a specification before an iteration | `orchid-sdd spec start "..."`, discuss, `spec finish --approve` |
+| Fixing a bug with minimal ceremony | `orchid-sdd fast start "..." --kind bugfix`, define prompts, batch CR, close |
 | Returning after a break | `orchid-sdd status`; use `resume` if state is inconsistent |
 
 ## Setup and health
@@ -104,6 +106,69 @@ one invocation and `ORCHID_AGENTS_COPY=1` to force library copy mode.
 | Accept handover | `orchid-sdd handover --approve` | Mark the iteration complete |
 | Abandon | `orchid-sdd abandon "descoped for this quarter"` | Archive without a release |
 | Recover state | `orchid-sdd resume` | Replay events and accept the latest handoff |
+
+## Specification definition
+
+`spec` is a pre-iteration, gate-free workshop. It records a multi-persona
+discussion and freezes a specification that `start --spec` or `fast start --spec`
+can adopt. See [Specification definition](spec-definition.md).
+
+| Operation | Command | Use case |
+|---|---|---|
+| Start | `orchid-sdd spec start "<title>"` | Create the session, initial cast and `spec.md` skeleton |
+| Choose the cast | `spec start "..." --persona PM --persona DEV` | Override `spec.personas` for this session |
+| Fixed vs dynamic | `spec start "..." --fixed` or `--dynamic` | Lock the cast or allow runtime changes |
+| Disable additions | `spec start "..." --fixed --no-persona-additions` | Strict cast |
+| Inspect | `spec status [ID]`, `spec list`, `spec show [ID]` | Session state, cast, questions, artifact path |
+| Build persona context | `spec context PM [--write]` | Persona contract, transcript, memory, project context |
+| Record a turn | `spec message PM --kind proposal --content "..."` | Persist a contribution in order |
+| Read a long contribution | `spec message PM --content-file notes.md` | Avoid shell quoting for long text |
+| Add/remove a persona | `spec persona add SECURITY --reason "..."` / `spec persona remove UX --reason "..."` | Runtime cast change, recorded |
+| Ask a blocking question | `spec question add "..." --blocking` | Refuses `spec finish` until resolved/deferred |
+| Answer/defer | `spec question resolve Q-001 --answer "..."` / `spec question defer Q-001 --assumption "..." --risk "..."` | Keep the decision and its risk |
+| Freeze | `spec finish [--approve] [--force]` | Validate sections, requirements, scenarios and questions; hash the file |
+| Approve | `spec approve [ID]` | Record explicit human approval |
+| Abandon | `spec abandon [ID] --reason "..."` | Keep the artifact, free the active slot |
+| Adopt | `orchid-sdd start "..." --spec ID` / `fast start "..." --spec ID` | Copy into the iteration and mark adopted |
+
+## Fast dev intervention
+
+`fast` starts an iteration at build. G1–G3 and G6 are `skipped`; G4 is
+fast-tracked; G5 is recorded by one batch adversarial CR. See
+[Fast dev interventions](fast-dev.md).
+
+| Operation | Command | Use case |
+|---|---|---|
+| Start | `orchid-sdd fast start "<title>" --kind bugfix` | Create the iteration in build |
+| Start from a spec | `fast start "..." --spec ID` | Seed `intent/change.md` and `intent/specification.md` |
+| Skip the clean-tree guard | `fast start "..." --allow-dirty` | Deliberate in-progress work only |
+| Add a prompt | `fast prompt add "<outcome>" [--type build\|test\|spike]` | Create the next `P-###` contract skeleton |
+| Validate and plan | `fast plan` | Validate prompt files and regenerate plan/matrix |
+| Inspect | `fast status [--json]` | Kind, phase, gates and prompt statuses |
+| Batch CR | `fast review --evidence reviews/batch-cr.md` | Require all prompts done/waived, record G5 |
+| Close | `close --approve` or `fast close --approve` | Close without a logic review; handover optional |
+
+Fast iterations can use `prompt start/step/complete`, `wave start/reconcile`, and
+`prompt validate` exactly like a normal build.
+
+## Lifecycle
+
+Phases and gates are data-driven. The shipped catalog is in `.skill/phases/`;
+project phases and overrides are in `.orchid/phases/`; `lifecycle.*` selects,
+orders and configures them. See [Customizable lifecycle](lifecycle.md).
+
+| Operation | Command | Use case |
+|---|---|---|
+| List phases | `orchid-sdd phases list [--json]` | Effective order, enabled state, gate and command |
+| Inspect one phase | `orchid-sdd phases show security_review [--json]` | Front matter and operator guidance |
+| List gates | `orchid-sdd phases gates [--json]` | Gate id, title, owner and owning phase |
+| Validate | `orchid-sdd phases validate` | Structural catalog check |
+| Run a phase | `orchid-sdd phase security_review [--force] [--json]` | Advance to any configured lifecycle phase |
+| Pass its gate | `orchid-sdd gate pass G-SEC --evidence reviews/security-review.md` | Record the configured custom gate |
+
+The named commands (`discover`, `assess`, `plan`, `build`, `review`, `close`,
+`handover`) remain aliases for the default phases. If a phase is disabled, its
+command is disabled too.
 
 ## Waves
 
@@ -312,6 +377,32 @@ orchid-sdd close --approve
 orchid-sdd handover --approve
 ```
 
+**Specification first**
+
+```bash
+orchid-sdd spec start "Add passkey login for returning customers"
+orchid-sdd spec context PM --write
+# run one fresh-context persona agent per participant, record turns
+orchid-sdd spec message PM --kind proposal --content "..."
+orchid-sdd spec question add "What happens to passwords during the transition?" --blocking
+orchid-sdd spec question resolve Q-001 --answer "Passwords remain for 90 days."
+orchid-sdd spec finish --approve
+orchid-sdd start "Add passkey login to the customer portal" --spec <spec-id>
+```
+
+**Fast fix or maintenance**
+
+```bash
+orchid-sdd fast start "Fix expired token refresh crash" --kind bugfix
+orchid-sdd fast prompt add "Guard token refresh against expired sessions"
+# edit plan/prompts/P-001.md, then
+orchid-sdd fast plan
+orchid-sdd prompt start P-001 --step implement
+orchid-sdd prompt complete P-001 --note "regression test added"
+orchid-sdd fast review --evidence reviews/batch-cr.md
+orchid-sdd close --approve
+```
+
 **Multi-repo workspace**
 
 ```bash
@@ -345,6 +436,9 @@ orchid-sdd migrate status
 
 - [Installation and agent setup](installation.md)
 - [Phases and gates](phases.md)
+- [Customizable lifecycle](lifecycle.md)
+- [Specification definition](spec-definition.md)
+- [Fast dev interventions](fast-dev.md)
 - [Configuration](configuration.md)
 - [Memory model](memory.md)
 - [Workspace mode](workspace.md)

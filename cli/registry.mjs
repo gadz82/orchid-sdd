@@ -149,6 +149,12 @@ export function validatePersonaRefs(config, personas) {
       else if (!enabled.has(id)) errors.push(`phases.${phase}.personas: "${raw}" is not enabled`);
     }
   }
+  for (const raw of (config.spec && config.spec.personas) || []) {
+    const id = resolvePersona(raw, personas);
+    if (!id) errors.push(`spec.personas: unknown persona "${raw}"`);
+    else if (id !== raw) errors.push(`spec.personas: use canonical id "${id}" instead of alias "${raw}"`);
+    else if (!enabled.has(id)) errors.push(`spec.personas: "${raw}" is not enabled`);
+  }
   const routing = (config.reviews && config.reviews.adversarial && config.reviews.adversarial.routing) || {};
   for (const [glob, ids] of Object.entries(routing)) {
     for (const raw of ids || []) {

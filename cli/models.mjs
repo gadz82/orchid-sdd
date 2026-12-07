@@ -1,15 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { EFFORTS, PHASE_NAMES, loadConfig } from "./config.mjs";
+import { EFFORTS, loadConfig } from "./config.mjs";
+import { isKnownPhase } from "./lifecycle.mjs";
 import { paths, readState } from "./store.mjs";
 import { OrchidError, exists, formatJson } from "./util.mjs";
 import { parseFrontMatter } from "./yaml.mjs";
 
 const PROMPT_RE = /^P-[0-9]{3}$/;
 
-function requirePhase(phase) {
-  if (!PHASE_NAMES.includes(phase)) {
-    throw new OrchidError(`phase must be one of: ${PHASE_NAMES.join(", ")}`);
+function requirePhase(phase, config) {
+  if (!isKnownPhase(config, phase)) {
+    throw new OrchidError(`phase must be one of the configured lifecycle phases: ${phase}`);
   }
 }
 
@@ -32,7 +33,7 @@ function promptFileEffort(root, config, iteration, prompt) {
 }
 
 export function resolveRoute(root, config, { phase, prompt = null, iteration = null } = {}) {
-  requirePhase(phase);
+  requirePhase(phase, config);
   if (prompt && !PROMPT_RE.test(prompt)) {
     throw new OrchidError(`prompt must look like P-001: ${prompt}`);
   }
@@ -161,7 +162,7 @@ export function routeCommand(root, args = {}) {
   } catch {
     /* explicit --phase can be used before an iteration exists */
   }
-  const phase = args.phase || (state && PHASE_NAMES.includes(state.phase) ? state.phase : null);
+  const phase = args.phase || (state && isKnownPhase(config, state.phase) ? state.phase : null);
   if (!phase) {
     throw new OrchidError("route requires --phase until an active workflow phase exists");
   }

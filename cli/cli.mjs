@@ -13,7 +13,9 @@ import {
   gate,
   handover,
   phaseCommand,
+  phasesCommand,
   resume,
+  runPhase,
   start,
   status,
 } from "./phases.mjs";
@@ -26,6 +28,8 @@ import { handoffCommand } from "./handoff.mjs";
 import { dependenciesCommand } from "./dependencies.mjs";
 import { waveCommand } from "./waves.mjs";
 import { agentsCommand } from "./agents.mjs";
+import { specCommand } from "./spec.mjs";
+import { fastCommand } from "./fast.mjs";
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -37,7 +41,8 @@ const VALUE_OPTIONS = new Set([
   "customizations-folder", "repo", "output", "scope", "agent", "dest", "phase",
   "steering-preset", "current-agent", "current-model", "step", "reason", "handoff",
   "kind", "limit", "history", "iteration", "budget", "target", "dir", "sub",
-  "mode", "title",
+  "mode", "title", "content", "message", "content-file",
+  "answer", "question", "assumption", "risk", "spec", "text", "persona-id",
 ]);
 const REPEATABLE = new Set([
   "relation",
@@ -115,10 +120,18 @@ Setup and inspection
   handoff list|show|prepare|accept  Save or accept a portable execution handoff
 
 Iteration
-  start "<title>"             Start an iteration (--technical-only, --rigor S|M|L)
+  start "<title>"             Start an iteration (--technical-only, --rigor S|M|L, --spec ID)
+  fast start "<title>"        Start a fast intervention from build (--kind, --spec ID)
+  fast prompt add "<outcome>" Add a fast prompt contract
+  fast plan                   Validate fast prompts and write plan/matrix
+  fast review                 Record the batch adversarial CR (--evidence reviews/batch-cr.md)
+  fast status                 Show the active fast intervention
+  fast close --approve        Close a fast intervention (no logic review)
   gate pass|fail G#           Record a gate with --evidence or --note
   discover | assess | plan    Advance to the next phase (gates enforced)
   build | review              Advance build / logic review
+  phase <id>                  Run a configured lifecycle phase by id
+  phases list|show|gates      Inspect the effective phases and gates
   wave start N                Prepare a wave: create worktrees and mark prompts ready
   wave status [N]             Show wave, active prompts, worktrees
   wave reconcile N            Merge prompt branches, clean worktrees, close the wave
@@ -128,6 +141,19 @@ Iteration
   abandon "<reason>"          Abandon the active iteration
   resume                      Rebuild state and accept the latest handoff
   migrate scan|backup|init|status|finalize   Convert an existing project or workspace
+
+Specification
+  spec start "<title>"        Start a multi-persona specification session
+  spec status [ID]            Show the active or last specification
+  spec list | show [ID]       List or inspect specifications
+  spec context [PERSONA]      Build the discussion context for a persona (--write)
+  spec message AUTHOR         Record a contribution (--content, --kind, --content-file)
+  spec persona add|remove ID  Add or remove a runtime persona (--reason)
+  spec question add|resolve|defer
+                              Track blocking questions and assumptions
+  spec finish [--approve]     Validate and freeze specification.md
+  spec approve [ID]           Approve a ready specification
+  spec abandon [ID]           Abandon a specification (--reason)
 
 Memory
   record --type T ...         Record a memory node (see below)
@@ -156,6 +182,29 @@ agents options
   agents show [TARGET] [--json]
   agents project list|sync [--json]
   agents project add DIR [--title TEXT]
+
+spec options
+  spec start "<title>" [--persona ID] [--dynamic|--fixed] [--no-persona-additions]
+  spec message AUTHOR --content TEXT [--kind note|proposal|challenge|question|answer|decision|summary]
+  spec message AUTHOR --content-file PATH
+  spec question add TEXT [--blocking] | resolve Q-001 --answer TEXT | defer Q-001
+  spec persona add|remove ID [--reason TEXT]
+  spec finish [--approve] [--force]  |  spec approve [ID]  |  spec context [PERSONA] [--write]
+  spec list | status [ID] | show [ID] | abandon [ID] --reason TEXT
+
+fast options
+  fast start "<title>" [--kind bugfix|feature|tech-debt|dependency|refactor|maintenance|other]
+                       [--spec ID] [--allow-dirty] [--force]
+  fast prompt add "<outcome>" [--type build|test|spike]
+  fast plan  |  fast review [--evidence PATH] [--note TEXT]  |  fast status
+  fast close --approve [--skip-agents]
+
+lifecycle options
+  phases list [--json]
+  phases show <id> [--json]
+  phases gates [--json]
+  phases validate
+  phase <id> [--force] [--json]
 
 skill options
   --agent opencode|claude-code|generic  --global  --dest DIR
@@ -370,12 +419,87 @@ export async function main(argv) {
           relation: args.relation,
           json,
         });
+      case "spec": {
+        const action = positional[0] || "status";
+        if (flag(args.dynamic) && flag(args.fixed)) {
+          throw new OrchidError("--dynamic and --fixed are mutually exclusive");
+        }
+        const sub = positional[1];
+        const isStart = action === "start";
+        const isMessage = action === "message" || action === "say";
+        const isPersona = action === "persona";
+        const isQuestion = action === "question";
+        const isContext = action === "context";
+        return specCommand(root, SKILL_ROOT, {
+          action,
+          sub,
+          id: args.id || (isStart || isMessage || isPersona || isQuestion || isContext ? null : positional[1] || null),
+          target: isMessage
+            ? sub || args.author
+            : isPersona || isQuestion
+              ? positional[2] || args.id
+              : isContext
+                ? sub || args["persona-id"]
+                : null,
+          author: isMessage ? sub || args.author : args.author,
+          title: isStart ? args.title || positional.slice(1).join(" ") : args.title,
+          persona: args.persona,
+          personaId: args["persona-id"],
+          mode: flag(args.dynamic) ? "dynamic" : flag(args.fixed) ? "fixed" : args.mode,
+          allowAdditions: flag(args["no-persona-additions"])
+            ? false
+            : flag(args["allow-additions"])
+              ? true
+              : undefined,
+          content: args.content || args.message,
+          contentFile: args["content-file"],
+          kind: args.kind,
+          question: isQuestion && sub === "add" ? args.question || positional.slice(2).join(" ") : args.question,
+          answer: args.answer,
+          assumption: args.assumption,
+          risk: args.risk,
+          blocking: flag(args.blocking),
+          reason: args.reason,
+          approve: flag(args.approve),
+          force: flag(args.force),
+          write: flag(args.write),
+          json,
+        });
+      }
+      case "fast": {
+        const action = positional[0] || "status";
+        const sub = positional[1];
+        const isStart = action === "start";
+        const isPrompt = action === "prompt" || action === "add-prompt";
+        const title = isStart
+          ? args.title || positional.slice(1).join(" ")
+          : isPrompt
+            ? args.title || positional.slice(sub === "add" ? 2 : 1).join(" ")
+            : args.title;
+        return fastCommand(root, SKILL_ROOT, {
+          action,
+          sub,
+          title,
+          kind: args.kind,
+          spec: args.spec,
+          allowDirty: flag(args["allow-dirty"]),
+          evidence: args.evidence,
+          note: args.note,
+          approve: flag(args.approve),
+          skipAgents: flag(args["skip-agents"]),
+          force: flag(args.force),
+          type: args.type,
+          json,
+        });
+      }
       case "start":
         return start(root, {
           title: positional.join(" "),
           technicalOnly: flag(args["technical-only"]),
           rigor: args.rigor,
           allowDirty: flag(args["allow-dirty"]),
+          spec: args.spec,
+          force: flag(args.force),
           json,
         });
       case "gate":
@@ -386,6 +510,17 @@ export async function main(argv) {
           note: args.note,
           skillRoot: SKILL_ROOT,
         });
+      case "phases":
+        return phasesCommand(root, {
+          action: positional[0] || "list",
+          id: positional[1] || args.id,
+          json,
+        });
+      case "phase":
+        return runPhase(root, {
+          force: flag(args.force),
+          json,
+        }, positional[0] || args.id);
       case "discover":
       case "assess":
       case "plan":

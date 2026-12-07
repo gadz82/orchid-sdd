@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { PHASE_NAMES, STEERING_KINDS, loadConfig } from "./config.mjs";
+import { STEERING_KINDS, loadConfig } from "./config.mjs";
+import { isActivePhase, isKnownPhase, phaseIds } from "./lifecycle.mjs";
 import { expandDirs } from "./registry.mjs";
 import { readState } from "./store.mjs";
 import { OrchidError, exists, formatJson, readText } from "./util.mjs";
@@ -53,7 +54,7 @@ function normalizeExamples(value, file) {
   });
 }
 
-function readSteeringFile(file, source) {
+function readSteeringFile(file, source, allowedPhases = null) {
   let parsed;
   try {
     parsed = parseFrontMatter(readText(file));
@@ -87,7 +88,7 @@ function readSteeringFile(file, source) {
   }
   const phases = Array.isArray(data.phases) ? data.phases.map(String) : [];
   for (const phase of phases) {
-    if (!PHASE_NAMES.includes(phase)) {
+    if (allowedPhases && !allowedPhases.has(phase)) {
       throw new OrchidError(`steering "${id}" has an unknown phase: "${phase}"`);
     }
   }
@@ -131,9 +132,10 @@ function mergeSteering(base, override) {
 export function loadSteering(skillRoot, projectRoot = null, config = null) {
   const skillDir = path.join(skillRoot, ".skill", "steering");
   if (!exists(skillDir)) throw new OrchidError("skill package is missing .skill/steering");
+  const allowedPhases = config ? new Set(phaseIds(config)) : null;
   const steering = new Map();
   for (const file of listMarkdown(skillDir, { recursive: true })) {
-    const rule = readSteeringFile(file, "skill");
+    const rule = readSteeringFile(file, "skill", allowedPhases);
     if (!rule) continue;
     if (steering.has(rule.id)) {
       throw new OrchidError(`duplicate steering rule "${rule.id}" in the skill package`);
@@ -150,7 +152,7 @@ export function loadSteering(skillRoot, projectRoot = null, config = null) {
       for (const file of listMarkdown(folder)) {
         if (seen.has(file)) continue;
         seen.add(file);
-        const rule = readSteeringFile(file, "project");
+        const rule = readSteeringFile(file, "project", allowedPhases);
         if (!rule) continue;
         const extendsId = rule.extends && rule.extends !== "default" ? rule.extends : rule.id;
         const base = steering.get(extendsId) || steering.get(rule.id);
@@ -173,7 +175,7 @@ export function loadSteering(skillRoot, projectRoot = null, config = null) {
       if (!exists(file)) {
         throw new OrchidError(`steering override "${id}": file not found: ${override.file}`);
       }
-      const fromFile = readSteeringFile(file, "project");
+      const fromFile = readSteeringFile(file, "project", allowedPhases);
       if (fromFile) merged = mergeSteering(base, fromFile);
     }
     steering.set(id, {
@@ -207,7 +209,7 @@ export function validateSteeringRefs(config, steering) {
     }
   }
   for (const [phase, ids] of Object.entries(configured.phases || {})) {
-    if (!PHASE_NAMES.includes(phase)) {
+    if (!isKnownPhase(config, phase)) {
       errors.push(`steering.phases.${phase}: unknown phase`);
       continue;
     }
@@ -225,7 +227,7 @@ export function validateSteeringRefs(config, steering) {
 }
 
 export function activeSteering(config, steering, phase) {
-  if (!PHASE_NAMES.includes(phase)) return [];
+  if (!isActivePhase(config, phase)) return [];
   const configured = (config && config.steering && config.steering.phases) || {};
   if (Array.isArray(configured[phase])) {
     return configured[phase].map((id) => steering.get(id)).filter(Boolean);
@@ -266,9 +268,9 @@ export function steeringSummary(rule) {
   };
 }
 
-function validatePhase(phase) {
-  if (!PHASE_NAMES.includes(phase)) {
-    throw new OrchidError(`phase must be one of: ${PHASE_NAMES.join(", ")}`);
+function validatePhase(phase, config) {
+  if (!isActivePhase(config, phase)) {
+    throw new OrchidError(`phase must be one of the active lifecycle phases: ${phase}`);
   }
 }
 
@@ -303,7 +305,7 @@ export function steeringCommand(root, skillRoot, args = {}) {
   if (action === "list") {
     let rows = [...steering.values()].sort((a, b) => a.id.localeCompare(b.id));
     if (args.phase) {
-      validatePhase(args.phase);
+      validatePhase(args.phase, config);
       const active = new Set(activeSteering(config, steering, args.phase).map((rule) => rule.id));
       rows = rows.filter((rule) => active.has(rule.id));
     }
@@ -345,9 +347,9 @@ export function steeringCommand(root, skillRoot, args = {}) {
       const state = readState(root);
       phase = state.phase;
     }
-    if (!PHASE_NAMES.includes(phase)) {
+    if (!isActivePhase(config, phase)) {
       throw new OrchidError(
-        `steering context requires an active workflow phase (${PHASE_NAMES.join(", ")})`,
+        `steering context requires an active workflow phase (${phase})`,
       );
     }
     const rules = activeSteering(config, steering, phase);

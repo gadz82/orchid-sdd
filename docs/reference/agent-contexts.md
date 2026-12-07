@@ -134,8 +134,8 @@ Generation is idempotent:
 
 ### Activation and restoration
 
-With `agents.switch: on_start` (default), `orchid-sdd start` switches every
-mapped folder to its development context:
+With `agents.switch: on_start` (default), `orchid-sdd start` and
+`orchid-sdd fast start` switch every mapped folder to its development context:
 
 - existing project files are backed up;
 - the visible `AGENTS.md` files become the development context;

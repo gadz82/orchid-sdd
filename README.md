@@ -19,7 +19,8 @@ you type `/orchid-sdd`, `/orchid-sdd:run`, or call the `orchid-sdd` CLI.
 **Contents:** [Why orchid-sdd](#why-orchid-sdd) · [30-second tour](#30-second-tour) ·
 [Installation and agents](#installation-and-agent-setup) ·
 [Agent usage](#how-to-use-it-with-an-agent) · [Model routing](#right-agent-for-the-task-model-routing) ·
-[CLI](#cli-overview) · [Phases](#the-phases) · [Personas](#personas) ·
+[CLI](#cli-overview) · [Phases](#the-phases) · [Specification definition](#specification-definition) ·
+[Fast dev interventions](#fast-dev-interventions) · [Personas](#personas) ·
 [Steering and patterns](#steering-and-patterns) · [Agent contexts](#agent-contexts) ·
 [Customization](#customization) · [Workspace and migration](#workspace-and-migration) ·
 [Memory](#memory-and-auditability) · [Operations](#operations) ·
@@ -51,6 +52,8 @@ the *why*, the *plan*, the *evidence* and the *code* connected.
 
 - **Memory-backed intent** — requirements, scenarios, decisions, questions and
   code units in a queryable graph.
+- **Two extra entry points** — a multi-persona specification workshop, and a
+  fast dev intervention that starts at build for small fixes and maintenance.
 - **A real plan** — a DAG of small prompt contracts with dependencies, write
   scopes, acceptance commands and review requirements.
 - **Parallel execution** — `execution.max_parallel` prompts, one worktree per
@@ -59,6 +62,8 @@ the *why*, the *plan*, the *evidence* and the *code* connected.
   review, closure and handover.
 - **Project-specific judgement** — personas, a constitution, steering rules and
   selectable architecture/repository patterns.
+- **A customizable lifecycle** — phases and gates are data files; add, disable,
+  reorder or rename them without changing the skill package.
 - **Task-sized model routing** — map effort levels to an expected coding agent
   and model, verify the active one, and carry the expectation across handoffs.
 - **Dual agent contexts** — user-owned project `AGENTS.md` files stay useful without
@@ -82,6 +87,27 @@ cd /path/to/your-project
 orchid-sdd setup --profile backend --yes
 orchid-sdd doctor
 orchid-sdd start "Add passkey login to the customer portal"
+```
+
+For a larger, ambiguous change, define the specification first with the persona
+cast, then feed it into the iteration:
+
+```bash
+orchid-sdd spec start "Add passkey login for returning customers"
+# discuss with PM/DEV/QE, record turns and questions
+orchid-sdd spec finish --approve
+orchid-sdd start "Add passkey login to the customer portal" --spec <spec-id>
+```
+
+For a small fix, skip the discovery/assessment ceremony but keep memory, prompts,
+agent contexts and the audit trail:
+
+```bash
+orchid-sdd fast start "Fix expired token refresh crash in the session middleware" --kind bugfix
+orchid-sdd fast prompt add "Guard token refresh against expired sessions"
+orchid-sdd fast plan
+orchid-sdd fast review --evidence reviews/batch-cr.md
+orchid-sdd close --approve
 ```
 
 From an agent that has the skill installed:
@@ -307,6 +333,9 @@ commands accept `--json`; run `orchid-sdd --help` for the authoritative list.
 | **Setup and health** | `setup`, `doctor`, `diff`, `status` | Initialise, validate, compare, orient |
 | **Agent contexts** | `agents init/sync/on/off/status/list/show`, `agents project list/sync/add` | Maintain project `AGENTS.md` and switch the development context |
 | **Iteration** | `start`, `gate`, `discover`, `assess`, `plan`, `build`, `review`, `close`, `handover`, `abandon`, `resume` | Drive the lifecycle |
+| **Specification** | `spec start/status/list/show/context/message/persona/question/finish/approve/abandon` | Brainstorm and freeze a pre-iteration specification |
+| **Fast intervention** | `fast start/prompt/plan/review/status/close` | Start at build and batch the adversarial CR |
+| **Lifecycle** | `phases list/show/gates/validate`, `phase <id>` | Inspect or run configured phases and gates |
 | **Waves** | `wave start`, `wave status`, `wave reconcile`, `wave abort` | Prepare, inspect, merge and clean parallel work |
 | **Prompts** | `prompt start`, `prompt step`, `prompt complete`, `prompt fail`, `prompt waive`, `prompt validate` | Record execution and validate contracts |
 | **Memory** | `record`, `recall`, `index`, `lint`, `new-uuid` | Write, retrieve, rebuild and validate knowledge |
@@ -370,6 +399,68 @@ or tests can be fixed and retried without re-merging completed prompts.
 
 Full phase descriptions, artifact locations, gate ownership and the build/wave
 flow are in **[Phases and gates](docs/reference/phases.md)**.
+
+The table above is the default catalog. Each phase is a Markdown file with YAML
+front matter; project phases and overrides live in `.orchid/phases/`, and
+`lifecycle.*` enables, disables and orders them. Add a `security_review` phase,
+disable `assessment`, or move `handover` without editing the skill package. See
+**[Customizable lifecycle](docs/reference/lifecycle.md)**.
+
+---
+
+## Specification definition
+
+`spec` is the pre-iteration workshop. It is not an iteration and has no gates. A
+configured cast of personas talks with the user, challenges assumptions, uses
+memory and the codebase, and produces a frozen `spec.md` that a normal or fast
+iteration can adopt.
+
+```bash
+orchid-sdd spec start "Add passkey login for returning customers"
+orchid-sdd spec context PM
+orchid-sdd spec message PM --kind proposal --content "..."
+orchid-sdd spec message SECURITY --kind challenge --content "..."
+orchid-sdd spec question add "What happens to passwords?" --blocking
+orchid-sdd spec question resolve Q-001 --answer "Passwords remain for 90 days."
+orchid-sdd spec finish --approve
+orchid-sdd start "Add passkey login to the customer portal" --spec <spec-id>
+```
+
+- The cast comes from `spec.personas`. `mode: dynamic` allows runtime add/remove;
+  `mode: fixed` locks it, with optional additions only.
+- `spec context` builds a persona-specific pack from the transcript, questions,
+  decisions, related memory, the constitution and the development agent context.
+- `spec finish` refuses an incomplete specification or an unresolved blocking
+  question. `start --spec` and `fast start --spec` copy it into the iteration and
+  record the source hash.
+
+Details: **[Specification definition](docs/reference/spec-definition.md)**.
+
+## Fast dev interventions
+
+`fast` starts directly at build for small fixes, technical debt, dependency
+updates and refactors. It keeps the artifacts, memory, prompt tracking, agent
+contexts and audit trail, but skips discovery/assessment and the Phase 6 logic
+review.
+
+```bash
+orchid-sdd fast start "Fix expired token refresh crash" --kind bugfix
+orchid-sdd fast prompt add "Guard token refresh against expired sessions"
+orchid-sdd fast plan
+orchid-sdd prompt start P-001
+orchid-sdd prompt complete P-001 --note "regression test added"
+orchid-sdd fast review --evidence reviews/batch-cr.md
+orchid-sdd close --approve
+```
+
+- G1–G3 and G6 are recorded as `skipped`; G4 is fast-tracked. Nothing is rewritten
+  as “passed”.
+- There is no per-prompt adversarial CR. One independent batch CR reviews the
+  whole intervention after every prompt is done or waived, then records G5.
+- Handover is optional (`fast_dev.handover: when_relevant|always|never`).
+- `fast_dev.max_prompts` stops a “fast” change from becoming an unplanned project.
+
+Details: **[Fast dev interventions](docs/reference/fast-dev.md)**.
 
 ---
 
@@ -536,6 +627,7 @@ owns defaults and the CLI; your project owns policy.
 |---|---|---|
 | Project settings | `orchid-sdd.yml` | Paths, profiles, execution, reviews, governance, sources |
 | Personas | `.orchid/personas/*.md` + `personas.enabled` | Add a role, override phases/authority |
+| Lifecycle | `.orchid/phases/*.md` + `lifecycle.*` | Add/disable/reorder phases and gates |
 | Steering | `.orchid/steering/*.md` + `steering.phases` | Add or override architecture/style/repository rules |
 | Constitution | `constitution_folder` | Project-wide engineering rules and includes |
 | Templates | `customizations_folder` | PRD, TRD, prompt, CR, handover and tour templates |
@@ -545,18 +637,40 @@ owns defaults and the CLI; your project owns policy.
 
 ### Adding a phase
 
-The phase set is part of the skill contract, not a runtime config key. If the
-built-in lifecycle is not enough, prefer one of these first:
+The lifecycle is now data-driven. A phase is a Markdown file with YAML front
+matter, and the effective order is configuration:
 
-1. add a **steering rule** and map it to an existing phase;
-2. model the work as a **prompt type** (`build`, `test`, `spike`) inside build;
-3. use an additional **gate** or review artifact without adding a phase.
+1. add `.orchid/phases/security-review.md` (or copy
+   `.skill/templates/phases/phase.md`);
+2. give it an `id`, `title`, `kind`, `gate`, `gate_title` and optional
+   `requires`/`checks`/`personas`;
+3. add or reorder it in `lifecycle.order`, or disable an existing phase with
+   `lifecycle.disabled`;
+4. inspect with `orchid-sdd phases list`, `phases gates` and `phases show <id>`;
+5. run it with `orchid-sdd phase security_review` and pass its gate.
 
-A genuinely new phase is a skill-package change. It requires updating
-`PHASE_NAMES` and validation in `cli/config.mjs`, the phase/gate mapping and
-`nextAction()` in `cli/phases.mjs`, steering phase enums and schemas, `SKILL.md`,
-the design document and tests. The step-by-step recipe with a worked example is
-in **[Customization](docs/reference/customization.md#adding-a-phase)**.
+Example:
+
+```yaml
+lifecycle:
+  order: [intent, discovery, assessment, security_review, planning, build, logic_review, closure, handover]
+  disabled: []
+  phases:
+    security_review:
+      gate_owner: human
+  gates:
+    G3:
+      title: Technical assessment accepted
+```
+
+If `requires` is omitted, the phase is linked to the previous enabled phase's
+gate. Disabling a phase therefore bridges its predecessor gate to the next phase
+instead of deadlocking the lifecycle. `required: true` phases (setup and closure)
+cannot be disabled. Custom gate ids must be unique; use a prefix such as `G-SEC`.
+
+Details and a worked example:
+**[Customizable lifecycle](docs/reference/lifecycle.md)** and
+**[Customization](docs/reference/customization.md#adding-a-phase)**.
 
 The complete option-by-option reference is in
 **[Configuration](docs/reference/configuration.md)**.
@@ -638,8 +752,9 @@ npm test
 
 The test suite covers setup, doctor, config validation, memory, gates, lifecycle,
 waves, worktrees, leases, workspace mode, migration, personas, steering, model
-routing, handoffs, and the project/development agent-context lifecycle in both
-library and native modes.
+routing, handoffs, the specification workshop and adoption, fast interventions,
+configurable phase catalogs and gates, and the project/development agent-context
+lifecycle in both library and native modes.
 
 Repository layout, test/benchmark instructions, CI checks and current limits are
 in **[Operations](docs/reference/operations.md)**.
@@ -653,6 +768,9 @@ in **[Operations](docs/reference/operations.md)**.
 | Install with my agent | [Installation and agent setup](docs/reference/installation.md) |
 | Look up a command | [CLI reference](docs/reference/cli.md) |
 | Understand the lifecycle | [Phases and gates](docs/reference/phases.md) |
+| Add, disable or reorder phases and gates | [Customizable lifecycle](docs/reference/lifecycle.md) |
+| Define a specification with personas | [Specification definition](docs/reference/spec-definition.md) |
+| Run a fast fix/maintenance iteration | [Fast dev interventions](docs/reference/fast-dev.md) |
 | Understand the actors | [Architecture](docs/reference/architecture.md) |
 | Configure the project | [Configuration](docs/reference/configuration.md) |
 | Route a task to an expected agent/model | [Models and efforts](docs/reference/configuration.md#models-and-efforts) |

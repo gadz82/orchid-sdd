@@ -75,6 +75,61 @@ Project personas are merged by ID over the skill defaults; `aliases` and `extend
 resolve through the same map. Use `orchid-sdd persona list` to see effective
 values and sources.
 
+## Specification definition
+
+See [Specification definition](spec-definition.md) for the workflow.
+
+| Key | Default | Meaning / values | Acted on by |
+|---|---|---|---|
+| `spec.enabled` | `true` | Enable the `spec` command family | CLI |
+| `spec.personas` | `[PM, DEV, QE]` when enabled (fallback: enabled personas) | Initial cast; each ID must be enabled in `personas.enabled` | CLI |
+| `spec.mode` | `dynamic` | `dynamic` allows runtime add/remove; `fixed` locks the initial cast | CLI |
+| `spec.allow_persona_additions` | `true` | In `fixed` mode, allow specialists to be added; removals stay disabled | CLI |
+| `spec.min_personas` | `2` | Minimum cast size; enforced at start/remove | CLI |
+| `spec.max_personas` | `6` | Maximum cast size | CLI |
+| `spec.max_rounds` | `12` | Recorded budget; the session shows the current user-round count | CLI |
+| `spec.context_memory_limit` | `12` | Related memory nodes included in a persona context pack | CLI |
+| `spec.require_approval` | `true` | `spec finish` stops at `ready`; `spec approve` is required before adoption | CLI |
+
+A fixed cast with `allow_persona_additions: false` is fully locked. With
+`allow_persona_additions: true`, a specialist can be added with a recorded reason,
+but no persona can be removed.
+
+## Fast dev intervention
+
+See [Fast dev interventions](fast-dev.md) for the workflow and guardrails.
+
+| Key | Default | Meaning / values | Acted on by |
+|---|---|---|---|
+| `fast_dev.enabled` | `true` | Enable the `fast` command family | CLI |
+| `fast_dev.default_kind` | `bugfix` | `bugfix`, `feature`, `tech-debt`, `dependency`, `refactor`, `maintenance`, or `other` | CLI |
+| `fast_dev.max_prompts` | `8` | Maximum prompt contracts in one fast intervention | CLI |
+| `fast_dev.handover` | `when_relevant` | `when_relevant`, `always`, or `never`; controls the post-close prompt | CLI |
+| `fast_dev.require_clean_tree` | `true` | `fast start` refuses dirty code unless `--allow-dirty` | CLI |
+
+Fast interventions always skip G1–G3 and G6. They still require G5 batch-CR
+evidence before closure.
+
+## Lifecycle
+
+See [Customizable lifecycle](lifecycle.md) for the phase file format and the
+worked example.
+
+| Key | Default | Meaning / values | Acted on by |
+|---|---|---|---|
+| `lifecycle.folder` | `.orchid/phases` | Project phase files; relative to the project root | CLI |
+| `lifecycle.enabled` | `[]` | Re-enable known phase ids | CLI |
+| `lifecycle.disabled` | `[]` | Disable phase ids; their gates are removed | CLI |
+| `lifecycle.order` | `[]` | Partial or full lifecycle order; unlisted enabled phases follow by `order` | CLI |
+| `lifecycle.phases.<id>` | `{}` | Per-phase override: `enabled`, `title`, `kind`, `order`, `required`, `command`, `role`, `gate`, `gate_title`, `gate_owner`, `gate_evidence`, `requires`, `checks`, `personas`, `artifacts`, `next_action` | CLI |
+| `lifecycle.gates.<id>` | `{}` | Gate metadata override: `title`, `owner`, `evidence` | CLI |
+
+If `requires` is omitted, the phase inherits the previous enabled lifecycle
+phase's gate. Disabling a phase therefore reconnects the next phase to the
+previous gate. `required: true` phases (setup and closure) cannot be disabled.
+`models.phases`, `models.prompts[*]` and `steering.phases` are validated against
+the full known phase catalog, including disabled phases.
+
 ## Constitution
 
 | Key | Default | Meaning / values | Acted on by |
@@ -227,6 +282,8 @@ phase default. A practical starting point:
 | `L` | `high` or `extra-high` |
 
 The CLI does not infer effort from estimate; the plan author decides.
+`models.phases` and `models.prompts[*]` phase keys are validated against the
+lifecycle catalog; a custom phase can have its own effort.
 
 Set the current identity explicitly when the harness does not expose it:
 
@@ -279,7 +336,9 @@ probed.
 | `phases.logic_review.personas` | `[PM]` | Single source for the logic-review cast | CLI/Agent |
 
 Any phase key with a `personas` list is accepted; the table lists the three seeded
-phases. Every referenced persona must exist and be enabled.
+phases. Every referenced persona must exist and be enabled. Phase ids are
+validated against the full lifecycle catalog, including disabled phases; add a
+`personas` cast for a custom phase with `phases.<id>.personas`.
 
 ## Execution
 
@@ -425,6 +484,7 @@ repo.
 ## Related reference
 
 - [Customization](customization.md)
+- [Customizable lifecycle](lifecycle.md)
 - [Steering](steering.md)
 - [Personas](personas.md)
 - [Workspace mode](workspace.md)

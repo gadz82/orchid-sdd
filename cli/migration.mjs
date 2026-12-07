@@ -4,6 +4,7 @@ import { detectProfile, detectProjectName, loadConfig } from "./config.mjs";
 import { runSetup } from "./setup.mjs";
 import { detectWorkspaceRepos, gitInfo } from "./workspace.mjs";
 import { paths, readState, writeProjection, writeState } from "./store.mjs";
+import { setupPhase } from "./lifecycle.mjs";
 import {
   collectAgentSourceFiles,
   collectProjectAgentFiles,
@@ -938,7 +939,8 @@ export function migrateInit(root, skillRoot, options = {}) {
     repos: repos.map((repo) => repo.id),
     legacy,
   };
-  state.gates.G0 = "passed";
+  const setup = setupPhase(loadConfig(root).config);
+  if (setup) state.gates[setup.gate] = "passed";
   writeState(root, state);
   writeProjection(root, loadConfig(root).config, state);
 
@@ -1049,7 +1051,8 @@ orchid-sdd start "<title>"
   );
   state.phase = "ready";
   state.migration = { ...(state.migration || {}), stage: "complete", finishedAt: nowIso() };
-  state.gates.G0 = "passed";
+  const setup = setupPhase(loaded.config);
+  if (setup) state.gates[setup.gate] = "passed";
   writeState(root, state);
   writeProjection(root, loaded.config, state);
   process.stdout.write(`Migration complete: ${manifest.nodes.length} node(s)\n`);
